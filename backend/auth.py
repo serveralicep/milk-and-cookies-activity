@@ -351,3 +351,105 @@ async def verify_guild_membership(
         )
 
     return member
+    
+# ============================================================
+# CACHED DISCORD SESSION VERIFICATION
+# ============================================================
+
+async def verify_discord_session(
+    access_token: str,
+    guild_id: str
+):
+
+    if not access_token or len(access_token) > 4096:
+
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid Discord authorization."
+        )
+
+    guild_id = str(guild_id)
+
+    if (
+        not guild_id.isascii()
+        or not guild_id.isdigit()
+        or len(guild_id) > 20
+        or not 0 < int(guild_id) < 2**64
+    ):
+
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid server ID."
+        )
+
+    token_hash = hashlib.sha256(
+        access_token.encode("utf-8")
+    ).hexdigest()
+
+    cache_key = (token_hash, guild_id)
+
+    async with AUTH_LOCK:
+
+        now = time.monotonic()
+
+        cached = AUTH_CACHE.get(cache_key)
+
+        if cached:
+
+            if cached["expires_at"] > now:
+
+                AUTH_CACHE.move_to_end(cache_key)
+
+                return cached["user"].copy()
+
+            AUTH_CACHE.pop(cache_key, None)
+
+        # Verify Discord application and user identity.
+
+        user = await verify_discord_user(
+            access_token
+        )
+
+        # Verify membership in the requested server.
+
+        await verify_guild_membership(
+            access_token,
+            guild_id,
+            str(user["id"])
+        )
+
+        # Remove expired cache entries.
+
+        now = time.monotonic()
+
+        expired_keys = [
+
+            key
+
+            for key, entry in AUTH_CACHE.items()
+
+            if entry["expires_at"] <= now
+
+        ]
+
+        for key in expired_keys:
+
+            AUTH_CACHE.pop(key, None)
+
+        # Store the verified session.
+
+        AUTH_CACHE[cache_key] = {
+            "user": user.copy(),
+            "expires_at": now + AUTH_CACHE_TTL
+        }
+
+        AUTH_CACHE.move_to_end(cache_key)
+
+        # Prevent unlimited cache growth.
+
+        while len(AUTH_CACHE) > AUTH_CACHE_MAX_SIZE:
+
+            AUTH_CACHE.popitem(last=False)
+
+        return user.copy()
+
