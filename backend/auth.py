@@ -1,7 +1,16 @@
 
+
 import os
+import time
+import hashlib
+import asyncio
+import logging
+
+from datetime import datetime, timezone
+from collections import OrderedDict
 
 import httpx
+
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -10,6 +19,22 @@ from pydantic import BaseModel, Field
 router = APIRouter(prefix="/api/auth")
 
 DISCORD_API = "https://discord.com/api/v10"
+
+
+# ============================================================
+# AUTHENTICATION CACHE
+# ============================================================
+
+AUTH_CACHE_TTL = 300
+
+AUTH_CACHE_MAX_SIZE = 2048
+
+AUTH_CACHE = OrderedDict()
+
+AUTH_LOCK = asyncio.Lock()
+
+logger = logging.getLogger(__name__)
+
 
 
 # ============================================================
