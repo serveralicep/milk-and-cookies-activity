@@ -221,8 +221,25 @@ export const bingoAPI = {
         );
 
     },
+    
+regenerateCard(cardId) {
 
-    setSquare(index, completed) {
+    return apiRequest(
+        "/api/bingo/card/regenerate",
+        {
+            method: "POST",
+
+            body: {
+                card_id: cardId
+            }
+        }
+    );
+
+},
+
+
+    
+    setSquare(index, completed, cardId) {
 
         return apiRequest(
             "/api/bingo/square",
@@ -231,12 +248,14 @@ export const bingoAPI = {
 
                 body: {
                     index,
-                    completed
+                    completed,
+                    card_id: cardId
                 }
             }
         );
 
     },
+
 
     getLeaderboard() {
 
