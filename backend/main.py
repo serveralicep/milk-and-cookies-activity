@@ -6,7 +6,10 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.auth import router as auth_router
 from backend.bingo_api import router as bingo_router
-from backend.bingo_database import init_publication_db
+from backend.bingo_database import (
+    init_bingo_db,
+    init_publication_db
+)
 
 
 # ============================================================
@@ -47,10 +50,20 @@ app.include_router(bingo_router)
 # DATABASE INITIALIZATION
 # ============================================================
 
+
 @app.on_event("startup")
 def initialize_database():
 
+    print("[DATABASE] Initializing Bingo database...", flush=True)
+
+    init_bingo_db()
+
+    print("[DATABASE] Bingo database ready.", flush=True)
+
     init_publication_db()
+
+    print("[DATABASE] Publication database ready.", flush=True)
+
 
 # ============================================================
 # FRONTEND
