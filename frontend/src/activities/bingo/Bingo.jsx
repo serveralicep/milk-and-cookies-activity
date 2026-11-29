@@ -139,7 +139,7 @@ function synchronizeCard(savedCard) {
 
             const result = await bingoAPI.generateCard();
 
-            setCard(result.card);
+            synchronizeCard(result.card);
 
         } catch (error) {
 
