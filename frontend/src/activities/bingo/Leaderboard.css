@@ -172,3 +172,23 @@
     }
 
 }
+
+/* ============================================================
+   DISCORD PROFILE PICTURES
+   ============================================================ */
+
+.player-avatar {
+    position: relative;
+    overflow: hidden;
+}
+
+.player-avatar img {
+    position: absolute;
+    inset: 0;
+
+    width: 100%;
+    height: 100%;
+
+    object-fit: cover;
+    border-radius: 50%;
+}
