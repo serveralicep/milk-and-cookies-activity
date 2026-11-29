@@ -733,6 +733,7 @@ def get_leaderboard(guild_id):
 # SHARED PUBLICATION TRACKING
 # ============================================================
 
+
 def init_publication_db():
 
     with connect() as conn:
@@ -743,6 +744,8 @@ def init_publication_db():
                 guild_id TEXT NOT NULL,
 
                 user_id TEXT NOT NULL,
+
+                card_id UUID NOT NULL,
 
                 lines INTEGER NOT NULL
                     CHECK (lines BETWEEN 1 AND 12),
@@ -770,12 +773,13 @@ def init_publication_db():
                 PRIMARY KEY (
                     guild_id,
                     user_id,
+                    card_id,
                     lines
                 )
 
             )
         """)
-        
+
 # ============================================================
 # RESERVE BINGO PUBLICATION
 # ============================================================
