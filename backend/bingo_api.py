@@ -378,6 +378,12 @@ async def publish_card(
         }
 
     errors = {
+                "publication_disabled": (
+            503,
+            "Activity publication is temporarily "
+            "disabled during testing. "
+            "Your Bingo progress is still saved."
+        ),
 
         "no_card": (
             404,
