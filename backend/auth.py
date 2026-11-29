@@ -224,16 +224,27 @@ async def verify_discord_user(access_token: str):
 
     return user
 
+
 # ============================================================
 # VERIFY SERVER MEMBERSHIP
 # ============================================================
 
 async def verify_guild_membership(
     access_token: str,
-    guild_id: str
+    guild_id: str,
+    expected_user_id: str
 ):
 
-    if not guild_id.isdigit():
+    guild_id = str(guild_id)
+
+    expected_user_id = str(expected_user_id)
+
+    if (
+        not guild_id.isascii()
+        or not guild_id.isdigit()
+        or len(guild_id) > 20
+        or not 0 < int(guild_id) < 2**64
+    ):
 
         raise HTTPException(
             status_code=400,
@@ -264,11 +275,54 @@ async def verify_guild_membership(
             detail="Unable to verify server membership."
         )
 
-    if response.status_code != 200:
+    if response.status_code == 401:
+
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired Discord authorization."
+        )
+
+    if response.status_code in (403, 404):
 
         raise HTTPException(
             status_code=403,
-            detail="Server membership could not be verified."
+            detail="You are not authorized to access this server."
         )
 
-    return response.json()
+    if response.status_code != 200:
+
+        raise HTTPException(
+            status_code=503,
+            detail="Server membership verification is unavailable."
+        )
+
+    member = response.json()
+
+    member_user = member.get("user")
+
+    if not isinstance(member_user, dict):
+
+        raise HTTPException(
+            status_code=403,
+            detail="Server member identity could not be verified."
+        )
+
+    member_user_id = str(
+        member_user.get("id", "")
+    )
+
+    if member_user_id != expected_user_id:
+
+        raise HTTPException(
+            status_code=403,
+            detail="Server member identity does not match."
+        )
+
+    if member.get("pending"):
+
+        raise HTTPException(
+            status_code=403,
+            detail="Please complete the server's membership screening."
+        )
+
+    return member
