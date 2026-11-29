@@ -775,17 +775,110 @@ function toggleSquare(index) {
 
                         </div>
 
-                        <div className="bingo-actions">
+                        
+<div className="bingo-actions">
 
-                            <button
-                                className="bingo-action"
-                                onClick={loadCard}
-                                disabled={busy || savingSquares}
-                            >
-                                Refresh Card
-                            </button>
+    <button
+        className="bingo-action"
+        onClick={loadCard}
+        disabled={busy || savingSquares}
+    >
+        Refresh Card
+    </button>
 
-                        </div>
+    <button
+        className="bingo-action"
+        disabled={
+            busy ||
+            savingSquares ||
+            showRegenerateConfirm
+        }
+        onClick={() => {
+
+            setShowRegenerateConfirm(true);
+            setShowPublishConfirm(false);
+
+        }}
+    >
+        ♡ Generate New Card
+    </button>
+
+</div>
+
+{showRegenerateConfirm && (
+
+    <div className="bingo-publication">
+
+        <span className="publication-heart">
+            ♡
+        </span>
+
+        <h3>Generate a new card?</h3>
+
+        <p>
+            Your current card will be archived
+            and replaced with a new collection
+            of challenges.
+        </p>
+
+        <div className="bingo-stats">
+
+            <div className="bingo-stat">
+
+                <span className="stat-label">
+                    Current progress
+                </span>
+
+                <strong>
+                    {completed.length}/25
+                </strong>
+
+            </div>
+
+            <div className="bingo-stat">
+
+                <span className="stat-label">
+                    Bingo lines
+                </span>
+
+                <strong>
+                    {completedLines.length}/12
+                </strong>
+
+            </div>
+
+        </div>
+
+        <p>
+            Your new card will start with
+            fresh progress.
+        </p>
+
+        <div className="bingo-actions">
+
+            <button
+                className="bingo-action"
+                disabled={busy || savingSquares}
+                onClick={regenerateCard}
+            >
+                ♡ Generate New Card
+            </button>
+
+            <button
+                className="bingo-action"
+                disabled={busy}
+                onClick={() =>
+                    setShowRegenerateConfirm(false)
+                }
+            >
+                Keep Current Card
+            </button>
+
+        </div>
+
+    </div>
+
+)}
 
                     </>
 
