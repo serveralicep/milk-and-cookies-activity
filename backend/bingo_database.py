@@ -359,7 +359,133 @@ def create_card(guild_id, user_id, board, completed=None):
         )).fetchone()
 
         return format_card(row)
+        
 
+
+# ============================================================
+# REGENERATE BINGO CARD
+# ============================================================
+
+def regenerate_card(
+    guild_id,
+    user_id,
+    board,
+    completed,
+    expected_card_id
+):
+
+    guild_id = str(guild_id)
+    user_id = str(user_id)
+
+    if len(board) != 25:
+        raise ValueError(
+            "Bingo cards must contain 25 squares."
+        )
+
+    new_card_id = str(uuid.uuid4())
+
+    with connect() as conn:
+
+        # Lock the player's current card.
+
+        row = conn.execute("""
+            SELECT board, completed, published_lines, card_id
+            FROM bingo_cards
+            WHERE guild_id = %s
+            AND user_id = %s
+            FOR UPDATE
+        """, (
+            guild_id,
+            user_id
+        )).fetchone()
+
+        current_card = format_card(row)
+
+        if current_card is None:
+            raise ValueError(
+                "You do not have a Bingo card yet."
+            )
+
+        if current_card["card_id"] != str(expected_card_id):
+            raise ValueError(
+                "Your Bingo card has already changed. "
+                "Please reload your card."
+            )
+
+        # Prevent regeneration during publication.
+
+        active_publication = conn.execute("""
+            SELECT status
+            FROM bingo_publications
+            WHERE guild_id = %s
+            AND user_id = %s
+            AND status IN ('pending', 'uncertain')
+            LIMIT 1
+        """, (
+            guild_id,
+            user_id
+        )).fetchone()
+
+        if active_publication:
+            raise ValueError(
+                "A publication is still being processed."
+            )
+
+        # Archive the previous card.
+
+        conn.execute("""
+            INSERT INTO bingo_card_history (
+                card_id,
+                guild_id,
+                user_id,
+                board,
+                completed,
+                published_lines,
+                created_at
+            )
+            SELECT
+                card_id,
+                guild_id,
+                user_id,
+                board,
+                completed,
+                published_lines,
+                created_at
+            FROM bingo_cards
+            WHERE guild_id = %s
+            AND user_id = %s
+        """, (
+            guild_id,
+            user_id
+        ))
+
+        # Replace the active card.
+
+        row = conn.execute("""
+            UPDATE bingo_cards
+            SET
+                card_id = %s,
+                board = %s,
+                completed = %s,
+                published_lines = 0,
+                created_at = CURRENT_TIMESTAMP,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE guild_id = %s
+            AND user_id = %s
+            RETURNING
+                board,
+                completed,
+                published_lines,
+                card_id
+        """, (
+            new_card_id,
+            Jsonb(board),
+            Jsonb(completed),
+            guild_id,
+            user_id
+        )).fetchone()
+
+        return format_card(row)
 
 # ============================================================
 # TOGGLE COMPLETED SQUARE
