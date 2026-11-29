@@ -25,7 +25,7 @@ from backend.auth import (
     verify_discord_user,
     verify_guild_membership
 )
-
+from backend.discord_members import get_member_profiles
 from backend.bingo_database import (
     get_settings,
     get_challenges,
@@ -272,40 +272,70 @@ def update_square(
     return card_response(card)
 
 
+
 # ============================================================
 # SERVER LEADERBOARD
 # ============================================================
 
 @router.get("/leaderboard")
-def retrieve_leaderboard(
+async def retrieve_leaderboard(
     session=Depends(get_bingo_session)
 ):
 
-    entries = get_leaderboard(
-        session["guild_id"]
+    guild_id = session["guild_id"]
+
+    entries = await run_in_threadpool(
+        get_leaderboard,
+        guild_id
     )
 
-    return {
+    profiles = await get_member_profiles(
 
-        "leaderboard": [
+        guild_id,
 
-            {
-                "rank": index + 1,
-
-                "user_id": entry["user_id"],
-
-                "completed": entry["completed"],
-
-                "lines": entry["lines"],
-
-                "blackout": entry["blackout"],
-
-                "is_you":
-                    entry["user_id"] == session["user_id"]
-            }
-
-            for index, entry in enumerate(entries)
-
+        [
+            entry["user_id"]
+            for entry in entries
         ]
 
+    )
+
+    leaderboard = []
+
+    for index, entry in enumerate(entries):
+
+        user_id = entry["user_id"]
+
+        profile = profiles.get(
+            user_id,
+            {}
+        )
+
+        leaderboard.append({
+
+            "rank": index + 1,
+
+            "user_id": user_id,
+
+            "display_name": profile.get(
+                "display_name"
+            ),
+
+            "avatar_url": profile.get(
+                "avatar_url"
+            ),
+
+            "completed": entry["completed"],
+
+            "lines": entry["lines"],
+
+            "blackout": entry["blackout"],
+
+            "is_you":
+                user_id == session["user_id"]
+
+        })
+
+    return {
+        "leaderboard": leaderboard
     }
