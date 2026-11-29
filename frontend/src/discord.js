@@ -139,3 +139,12 @@ export function connectDiscord() {
     return connectionPromise;
 
 }
+// ============================================================
+// RESET DISCORD AUTHORIZATION
+// ============================================================
+
+export function resetDiscordConnection() {
+
+    connectionPromise = null;
+
+}
