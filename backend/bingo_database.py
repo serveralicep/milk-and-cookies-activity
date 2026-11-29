@@ -363,6 +363,76 @@ def toggle_square(guild_id, user_id, square):
 
 
 # ============================================================
+# SET SQUARE COMPLETION (ACTIVITY)
+# ============================================================
+
+def set_square_completion(
+    guild_id,
+    user_id,
+    square,
+    is_completed
+):
+
+    if type(square) is not int or not 0 <= square <= 24:
+        raise ValueError("Invalid Bingo square.")
+
+    if not isinstance(is_completed, bool):
+        raise ValueError("Invalid completion state.")
+
+    with connect() as conn:
+
+        row = conn.execute("""
+            SELECT board, completed, published_lines
+            FROM bingo_cards
+            WHERE guild_id = %s
+            AND user_id = %s
+            FOR UPDATE
+        """, (
+            str(guild_id),
+            str(user_id)
+        )).fetchone()
+
+        card = format_card(row)
+
+        if card is None:
+            return None
+
+        # Free squares cannot be modified.
+
+        if card["board"][square] is None:
+            return card
+
+        completed = set(card["completed"])
+
+        if is_completed:
+
+            completed.add(square)
+
+        else:
+
+            completed.discard(square)
+
+        completed = sorted(completed)
+
+        conn.execute("""
+            UPDATE bingo_cards
+            SET completed = %s,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE guild_id = %s
+            AND user_id = %s
+        """, (
+            Jsonb(completed),
+            str(guild_id),
+            str(user_id)
+        ))
+
+        card["completed"] = completed
+
+        return card
+
+
+
+# ============================================================
 # BINGO DETECTION
 # ============================================================
 
