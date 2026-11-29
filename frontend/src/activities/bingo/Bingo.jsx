@@ -310,64 +310,55 @@ async function processSaveQueue() {
 }
 
 
-    async function toggleSquare(index) {
+function toggleSquare(index) {
 
-        if (
-            !card ||
-            requestLock.current ||
-            card.board[index] === null
-        ) {
-            return;
-        }
+    const currentCard = latestCard.current;
 
-        requestLock.current = true;
+    if (
+        !currentCard ||
+        (requestLock.current && !queueRunning.current) ||
+        currentCard.board[index] === null
+    ) {
+        return;
+    }
 
-        setBusy(true);
-        setError("");
+    setError("");
 
-        const shouldComplete =
-            !card.completed.includes(index);
+    const completed = new Set(
+        currentCard.completed
+    );
 
-        try {
+    const shouldComplete = !completed.has(index);
 
-            const result = await bingoAPI.setSquare(
-                index,
-                shouldComplete
-            );
+    if (shouldComplete) {
 
-            setCard(result.card);
+        completed.add(index);
 
-        } catch (error) {
+    } else {
 
-            setError(error.message);
-
-            // Reload the saved state if the request failed.
-
-            try {
-
-                const result = await bingoAPI.getCard();
-
-                setCard(result.card);
-
-            } catch {
-
-                setError(
-                    "Unable to confirm saved progress. " +
-                    "Please refresh your card."
-                );
-
-            }
-
-        } finally {
-
-            setBusy(false);
-            requestLock.current = false;
-
-        }
+        completed.delete(index);
 
     }
 
+    const updatedCard = {
+        ...currentCard,
+        completed: [...completed]
+    };
 
+    latestCard.current = updatedCard;
+
+    setCard(updatedCard);
+
+    saveQueue.current.push({
+        index,
+        completed: shouldComplete
+    });
+
+    processSaveQueue();
+
+}
+
+    
 // ============================================================
 // CARD STATISTICS
 // ============================================================
