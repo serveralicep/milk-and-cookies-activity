@@ -199,11 +199,31 @@ export default function Leaderboard({ onBack }) {
 
                                     <div className="player-info">
 
-                                        <div className="player-avatar">
+                                        
+<div className="player-avatar">
 
-                                            ♡
+    <span aria-hidden="true">
+        ♡
+    </span>
 
-                                        </div>
+    {entry.avatar_url && (
+
+        <img
+            src={entry.avatar_url}
+            alt=""
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={(event) => {
+
+                event.currentTarget.style.display =
+                    "none";
+
+            }}
+        />
+
+    )}
+
+</div>
 
                                         <div className="player-details">
 
