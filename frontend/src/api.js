@@ -1,5 +1,48 @@
 
-import { connectDiscord } from "./discord.js";
+import {
+    connectDiscord,
+    resetDiscordConnection
+} from "./discord.js";
+
+
+
+// ============================================================
+// AUTHENTICATION RECOVERY
+// ============================================================
+
+let recoveryPromise = null;
+
+async function recoverDiscordConnection(expiredToken) {
+
+    if (!recoveryPromise) {
+
+        recoveryPromise = (async () => {
+
+            const currentSession = await connectDiscord();
+
+            if (
+                currentSession.accessToken !== expiredToken
+            ) {
+
+                return currentSession;
+
+            }
+
+            resetDiscordConnection();
+
+            return await connectDiscord();
+
+        })().finally(() => {
+
+            recoveryPromise = null;
+
+        });
+
+    }
+
+    return await recoveryPromise;
+
+}
 
 
 // ============================================================
@@ -14,25 +57,12 @@ export async function apiRequest(
     } = {}
 ) {
 
-    const session = await connectDiscord();
-
-    if (!session.guildId) {
-
-        throw new Error(
-            "Please open this Activity inside a Discord server."
-        );
-
-    }
-
-    if (!session.accessToken) {
-
-        throw new Error(
-            "Discord authorization is missing."
-        );
-
-    }
-
-    if (!path.startsWith("/api/")) {
+    if (
+        typeof path !== "string" ||
+        !path.startsWith("/api/") ||
+        path.includes("\\") ||
+        path.split("/").includes("..")
+    ) {
 
         throw new Error(
             "Invalid API request path."
@@ -40,54 +70,132 @@ export async function apiRequest(
 
     }
 
-    const response = await fetch(path, {
+    let session = await connectDiscord();
 
-        method,
+    const originalGuildId = session.guildId;
 
-        headers: {
+    const originalUserId = session.user?.id;
 
-            "Content-Type": "application/json",
+    for (let attempt = 0; attempt < 2; attempt++) {
 
-            "Authorization":
-                `Bearer ${session.accessToken}`,
+        if (!session.guildId) {
 
-            "X-Guild-ID":
-                session.guildId
+            throw new Error(
+                "Please open this Activity inside a Discord server."
+            );
 
-        },
+        }
 
-        body: body === undefined
-            ? undefined
-            : JSON.stringify(body),
+        if (!session.accessToken) {
 
-        cache: "no-store",
+            throw new Error(
+                "Discord authorization is missing."
+            );
 
-        redirect: "error"
+        }
 
-    });
+        const response = await fetch(path, {
 
-    const data = await response.json().catch(
-        () => null
-    );
+            method,
 
-    if (!response.ok) {
+            headers: {
 
-        throw new Error(
+                "Content-Type": "application/json",
 
-            typeof data?.detail === "string"
+                "Authorization":
+                    `Bearer ${session.accessToken}`,
 
-                ? data.detail
+                "X-Guild-ID":
+                    session.guildId
 
-                : `Request failed (${response.status}).`
+            },
 
+            body: body === undefined
+                ? undefined
+                : JSON.stringify(body),
+
+            cache: "no-store",
+
+            redirect: "error"
+
+        });
+
+        const data = await response.json().catch(
+            () => null
         );
+
+        // Recover expired authorization once.
+
+        if (
+            response.status === 401 &&
+            attempt === 0
+        ) {
+
+            try {
+
+                session = await recoverDiscordConnection(
+                    session.accessToken
+                );
+
+            } catch {
+
+                throw new Error(
+                    "Unable to reconnect to Discord. " +
+                    "Please reopen the Activity."
+                );
+
+            }
+
+            if (
+                session.guildId !== originalGuildId ||
+                session.user?.id !== originalUserId
+            ) {
+
+                throw new Error(
+                    "Your Discord session has changed. " +
+                    "Please reopen the Activity."
+                );
+
+            }
+
+            // Never automatically repeat a publication.
+
+            if (path === "/api/bingo/publish") {
+
+                throw new Error(
+                    "Discord authorization has been restored. " +
+                    "Please review your card before publishing again."
+                );
+
+            }
+
+            continue;
+
+        }
+
+        if (!response.ok) {
+
+            throw new Error(
+
+                typeof data?.detail === "string"
+
+                    ? data.detail
+
+                    : `Request failed (${response.status}).`
+
+            );
+
+        }
+
+        return data;
 
     }
 
-    return data;
+    throw new Error(
+        "Discord authorization could not be restored."
+    );
 
 }
-
 
 // ============================================================
 // BINGO API
