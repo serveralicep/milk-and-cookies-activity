@@ -555,7 +555,7 @@ def set_square_completion(
     user_id,
     square,
     is_completed,
-    expected_card_id=None
+    expected_card_id
 ):
 
     if type(square) is not int or not 0 <= square <= 24:
@@ -584,10 +584,7 @@ def set_square_completion(
 
         # Prevent changes intended for an older card.
 
-        if (
-            expected_card_id is not None
-            and card["card_id"] != str(expected_card_id)
-        ):
+        if card["card_id"] != str(expected_card_id):
             raise ValueError(
                 "This Bingo card is no longer active."
             )
