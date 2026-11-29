@@ -290,6 +290,7 @@ def delete_challenge(guild_id, challenge_id):
 # PERSONAL BINGO CARDS
 # ============================================================
 
+
 def format_card(row):
 
     if not row:
@@ -298,7 +299,8 @@ def format_card(row):
     return {
         "board": row[0],
         "completed": row[1],
-        "published_lines": row[2]
+        "published_lines": row[2],
+        "card_id": str(row[3])
     }
 
 
