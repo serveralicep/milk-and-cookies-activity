@@ -1,14 +1,18 @@
 
 import { DiscordSDK } from "@discord/embedded-app-sdk";
 
+let discordSdk = null;
+
+let sdkReadyPromise = null;
+
 let connectionPromise = null;
 
 
 // ============================================================
-// INITIALIZE DISCORD
+// INITIALIZE REUSABLE DISCORD SDK
 // ============================================================
 
-async function initializeDiscord() {
+async function getDiscordSDK() {
 
     const clientId = import.meta.env.VITE_DISCORD_CLIENT_ID;
 
@@ -20,16 +24,41 @@ async function initializeDiscord() {
 
     }
 
-    const discordSdk = new DiscordSDK(clientId);
+    if (!discordSdk) {
 
-    await discordSdk.ready();
+        discordSdk = new DiscordSDK(clientId);
+
+    }
+
+    if (!sdkReadyPromise) {
+
+        sdkReadyPromise = discordSdk.ready();
+
+    }
+
+    await sdkReadyPromise;
+
+    return discordSdk;
+
+}
+
+
+// ============================================================
+// INITIALIZE DISCORD AUTHORIZATION
+// ============================================================
+
+async function initializeDiscord() {
+
+    const clientId = import.meta.env.VITE_DISCORD_CLIENT_ID;
+
+    const sdk = await getDiscordSDK();
 
 
 // ============================================================
 // AUTHORIZE MEMBER
 // ============================================================
 
-    const { code } = await discordSdk.commands.authorize({
+    const { code } = await sdk.commands.authorize({
 
         client_id: clientId,
 
@@ -46,6 +75,14 @@ async function initializeDiscord() {
 
     });
 
+    if (!code) {
+
+        throw new Error(
+            "Discord did not return an authorization code."
+        );
+
+    }
+
 
 // ============================================================
 // EXCHANGE AUTHORIZATION CODE
@@ -61,32 +98,57 @@ async function initializeDiscord() {
 
         body: JSON.stringify({
             code
-        })
+        }),
+
+        cache: "no-store",
+
+        redirect: "error"
 
     });
+
+    const data = await response.json().catch(
+        () => null
+    );
 
     if (!response.ok) {
 
         throw new Error(
-            "Discord authorization failed."
+
+            typeof data?.detail === "string"
+
+                ? data.detail
+
+                : "Discord authorization failed."
+
         );
 
     }
 
-    const { access_token } = await response.json();
+    const access_token = data?.access_token;
+
+    if (
+        typeof access_token !== "string" ||
+        !access_token
+    ) {
+
+        throw new Error(
+            "Discord did not return a valid access token."
+        );
+
+    }
 
 
 // ============================================================
 // AUTHENTICATE MEMBER
 // ============================================================
 
-    const auth = await discordSdk.commands.authenticate({
+    const auth = await sdk.commands.authenticate({
 
         access_token
 
     });
 
-    if (!auth || !auth.user) {
+    if (!auth?.user?.id) {
 
         throw new Error(
             "Unable to authenticate Discord member."
@@ -101,15 +163,15 @@ async function initializeDiscord() {
 
     return {
 
-        sdk: discordSdk,
+        sdk,
 
         user: auth.user,
 
         accessToken: access_token,
 
-        guildId: discordSdk.guildId,
+        guildId: sdk.guildId,
 
-        channelId: discordSdk.channelId
+        channelId: sdk.channelId
 
     };
 
@@ -117,28 +179,36 @@ async function initializeDiscord() {
 
 
 // ============================================================
-// REUSABLE CONNECTION
+// REUSABLE AUTHORIZATION SESSION
 // ============================================================
 
 export function connectDiscord() {
 
     if (!connectionPromise) {
 
-        connectionPromise = initializeDiscord().catch(
+        const pending = initializeDiscord().catch(
             error => {
 
-                connectionPromise = null;
+                if (connectionPromise === pending) {
+
+                    connectionPromise = null;
+
+                }
 
                 throw error;
 
             }
         );
 
+        connectionPromise = pending;
+
     }
 
     return connectionPromise;
 
 }
+
+
 // ============================================================
 // RESET DISCORD AUTHORIZATION
 // ============================================================
