@@ -536,3 +536,51 @@ def get_leaderboard(guild_id):
     )
 
     return leaderboard
+    
+# ============================================================
+# SHARED PUBLICATION TRACKING
+# ============================================================
+
+def init_publication_db():
+
+    with connect() as conn:
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS bingo_publications (
+
+                guild_id TEXT NOT NULL,
+
+                user_id TEXT NOT NULL,
+
+                lines INTEGER NOT NULL
+                    CHECK (lines BETWEEN 1 AND 12),
+
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (
+                        status IN (
+                            'pending',
+                            'published',
+                            'failed',
+                            'uncertain'
+                        )
+                    ),
+
+                channel_id TEXT,
+
+                message_id TEXT,
+
+                created_at TIMESTAMPTZ NOT NULL
+                    DEFAULT CURRENT_TIMESTAMP,
+
+                updated_at TIMESTAMPTZ NOT NULL
+                    DEFAULT CURRENT_TIMESTAMP,
+
+                PRIMARY KEY (
+                    guild_id,
+                    user_id,
+                    lines
+                )
+
+            )
+        """)
+
