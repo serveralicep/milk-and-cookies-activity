@@ -102,11 +102,36 @@ async def exchange_token(request: TokenRequest):
     }
 
 
+
 # ============================================================
-# VERIFY DISCORD USER
+# VERIFY DISCORD APPLICATION AUTHORIZATION
 # ============================================================
 
+REQUIRED_SCOPES = {
+    "identify",
+    "guilds.members.read"
+}
+
+
 async def verify_discord_user(access_token: str):
+
+    client_id = os.environ.get(
+        "DISCORD_CLIENT_ID"
+    )
+
+    if not client_id:
+
+        raise HTTPException(
+            status_code=503,
+            detail="Discord authentication is not configured."
+        )
+
+    if not access_token or len(access_token) > 4096:
+
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid Discord authorization."
+        )
 
     try:
 
@@ -116,7 +141,7 @@ async def verify_discord_user(access_token: str):
 
             response = await client.get(
 
-                f"{DISCORD_API}/users/@me",
+                f"{DISCORD_API}/oauth2/@me",
 
                 headers={
                     "Authorization":
@@ -129,18 +154,75 @@ async def verify_discord_user(access_token: str):
 
         raise HTTPException(
             status_code=502,
-            detail="Unable to verify Discord user."
+            detail="Unable to verify Discord authorization."
         )
 
-    if response.status_code != 200:
+    if response.status_code in (401, 403):
 
         raise HTTPException(
             status_code=401,
             detail="Invalid or expired Discord authorization."
         )
 
-    return response.json()
+    if response.status_code != 200:
 
+        raise HTTPException(
+            status_code=503,
+            detail="Discord authorization verification is unavailable."
+        )
+
+    authorization = response.json()
+
+    # Verify that the token belongs to Milk and Cookies.
+
+    application = authorization.get(
+        "application",
+        {}
+    )
+
+    if str(application.get("id")) != str(client_id):
+
+        raise HTTPException(
+            status_code=401,
+            detail="This authorization belongs to another application."
+        )
+
+    # Verify the required OAuth permissions.
+
+    scopes = set(
+        authorization.get("scopes") or []
+    )
+
+    if not REQUIRED_SCOPES.issubset(scopes):
+
+        raise HTTPException(
+            status_code=403,
+            detail="Required Discord permissions are missing."
+        )
+
+    # Retrieve the authenticated user's identity.
+
+    user = authorization.get("user")
+
+    if not isinstance(user, dict):
+
+        raise HTTPException(
+            status_code=401,
+            detail="Discord user identity could not be verified."
+        )
+
+    user_id = str(
+        user.get("id", "")
+    )
+
+    if not user_id.isascii() or not user_id.isdigit():
+
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid Discord user identity."
+        )
+
+    return user
 
 # ============================================================
 # VERIFY SERVER MEMBERSHIP
