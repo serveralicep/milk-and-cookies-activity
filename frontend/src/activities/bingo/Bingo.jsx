@@ -58,6 +58,16 @@ export default function Bingo({ onLeaderboard }) {
     const [publication, setPublication] = useState(null);
 
     const requestLock = useRef(false);
+    
+    const saveQueue = useRef([]);
+    
+    const queueRunning = useRef(false);
+    
+    const latestCard = useRef(null);
+    
+    const confirmedCard = useRef(null);
+    
+    const [savingSquares, setSavingSquares] = useState(false);
 
 
 // ============================================================
