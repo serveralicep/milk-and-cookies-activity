@@ -74,9 +74,9 @@ async def get_bingo_session(
 
     await verify_guild_membership(
         access_token,
-        guild_id
+        guild_id,
+        str(user["id"])
     )
-
     settings = await run_in_threadpool(
         get_settings,
         guild_id
