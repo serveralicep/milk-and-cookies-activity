@@ -41,7 +41,7 @@ const BINGO_LINES = [
 // BINGO ACTIVITY
 // ============================================================
 
-export default function Bingo() {
+export default function Bingo({ onLeaderboard }) {
 
     const [card, setCard] = useState(null);
 
