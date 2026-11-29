@@ -54,6 +54,8 @@ export default function Bingo({ onLeaderboard }) {
     const [loadFailed, setLoadFailed] = useState(false);
     
     const [showPublishConfirm, setShowPublishConfirm] = useState(false);
+
+    const [showRegenerateConfirm, setShowRegenerateConfirm] = useState(false);
     
     const [publication, setPublication] = useState(null);
 
@@ -156,6 +158,85 @@ function synchronizeCard(savedCard) {
 
     }
 
+
+ // ============================================================
+ // REGENERATE EXISTING BINGO CARD
+ // ============================================================
+
+async function regenerateCard() {
+
+    const currentCard = latestCard.current;
+
+    if (
+        !currentCard?.card_id ||
+        requestLock.current ||
+        queueRunning.current ||
+        queueRecovering.current
+    ) {
+
+        return;
+
+    }
+
+    requestLock.current = true;
+
+    setBusy(true);
+    setError("");
+    setShowRegenerateConfirm(false);
+
+    try {
+
+        const result = await bingoAPI.regenerateCard(
+            currentCard.card_id
+        );
+
+        if (!result?.card?.card_id) {
+
+            throw new Error(
+                "The server did not return your new card."
+            );
+
+        }
+
+        synchronizeCard(result.card);
+
+        setShowPublishConfirm(false);
+        setPublication(null);
+        setLoadFailed(false);
+
+    } catch (error) {
+
+        setError(error.message);
+
+        try {
+
+            const result = await bingoAPI.getCard();
+
+            synchronizeCard(result.card);
+
+            setShowPublishConfirm(false);
+            setPublication(null);
+
+        } catch {
+
+            setLoadFailed(true);
+
+            setError(
+                "Unable to verify your active Bingo card. " +
+                "Please reload your card."
+            );
+
+        }
+
+    } finally {
+
+        setBusy(false);
+
+        requestLock.current = false;
+
+    }
+
+}
 
 // ============================================================
 // SAVE SQUARE COMPLETION
