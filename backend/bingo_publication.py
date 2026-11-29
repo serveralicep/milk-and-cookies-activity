@@ -24,6 +24,14 @@ BINGO_DECORATION = "୨୧ ─────── ♡ ─────── ୨�
 # ============================================================
 
 async def publish_bingo_card(guild_id, user_id):
+        if os.environ.get(
+        "BINGO_PUBLICATION_ENABLED",
+        "false"
+    ).strip().lower() != "true":
+
+        return {
+            "status": "publication_disabled"
+        }
 
     guild_id = str(guild_id)
     user_id = str(user_id)
