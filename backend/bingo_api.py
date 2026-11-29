@@ -316,7 +316,7 @@ def regenerate_personal_card(
 
 class SquareRequest(BaseModel):
 
-    card_id: UUID | None = None
+    card_id: UUID
 
     index: int = Field(
         ge=0,
