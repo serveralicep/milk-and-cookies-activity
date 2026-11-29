@@ -1,0 +1,52 @@
+
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+
+
+# ============================================================
+# APPLICATION
+# ============================================================
+
+app = FastAPI(
+    title="Milk and Cookies Activities",
+    version="1.0.0",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None
+)
+
+
+# ============================================================
+# HEALTH CHECK
+# ============================================================
+
+@app.get("/api/health")
+async def health_check():
+
+    return {
+        "status": "online",
+        "application": "Milk and Cookies Activities",
+        "version": "1.0.0"
+    }
+
+
+# ============================================================
+# FRONTEND
+# ============================================================
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+FRONTEND_DIR = BASE_DIR / "frontend" / "dist"
+
+if FRONTEND_DIR.is_dir():
+
+    app.mount(
+        "/",
+        StaticFiles(
+            directory=str(FRONTEND_DIR),
+            html=True
+        ),
+        name="frontend"
+    )
