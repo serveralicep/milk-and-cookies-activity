@@ -785,7 +785,7 @@ function toggleSquare(index) {
 
             <button
                 className="bingo-action publish-button"
-                disabled={busy}
+                disabled={busy || savingSquares}
                 onClick={publishCard}
             >
                 Confirm Publication
