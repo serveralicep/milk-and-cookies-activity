@@ -68,6 +68,17 @@ export default function Bingo({ onLeaderboard }) {
     const confirmedCard = useRef(null);
     
     const [savingSquares, setSavingSquares] = useState(false);
+    
+function synchronizeCard(savedCard) {
+
+    confirmedCard.current = savedCard;
+
+    latestCard.current = savedCard;
+
+    setCard(savedCard);
+
+}
+
 
 
 // ============================================================
