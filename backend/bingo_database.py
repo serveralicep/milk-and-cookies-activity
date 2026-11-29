@@ -1,5 +1,5 @@
-
 import os
+import uuid
 import psycopg
 
 from psycopg.types.json import Jsonb
@@ -23,6 +23,7 @@ def connect():
 # ============================================================
 # INITIALIZE BINGO DATABASE
 # ============================================================
+
 
 def init_bingo_db():
 
@@ -60,6 +61,60 @@ def init_bingo_db():
                 PRIMARY KEY (guild_id, user_id)
             )
         """)
+
+        # Assign a unique identity to every Bingo card.
+
+        conn.execute("""
+            ALTER TABLE bingo_cards
+            ADD COLUMN IF NOT EXISTS card_id UUID
+            DEFAULT gen_random_uuid()
+        """)
+
+        conn.execute("""
+            UPDATE bingo_cards
+            SET card_id = gen_random_uuid()
+            WHERE card_id IS NULL
+        """)
+
+        conn.execute("""
+            ALTER TABLE bingo_cards
+            ALTER COLUMN card_id SET NOT NULL
+        """)
+
+        # Preserve previous Bingo cards.
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS bingo_card_history (
+
+                card_id UUID PRIMARY KEY,
+
+                guild_id TEXT NOT NULL,
+
+                user_id TEXT NOT NULL,
+
+                board JSONB NOT NULL,
+
+                completed JSONB NOT NULL,
+
+                published_lines INTEGER NOT NULL DEFAULT 0,
+
+                created_at TIMESTAMPTZ NOT NULL,
+
+                archived_at TIMESTAMPTZ NOT NULL
+                    DEFAULT CURRENT_TIMESTAMP
+
+            )
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS
+                bingo_card_history_player_idx
+            ON bingo_card_history (
+                guild_id,
+                user_id
+            )
+        """)
+
 
 
 # ============================================================
