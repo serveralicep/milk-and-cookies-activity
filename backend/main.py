@@ -4,6 +4,8 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
+from backend.auth import router as auth_router
+
 
 # ============================================================
 # APPLICATION
@@ -30,6 +32,13 @@ async def health_check():
         "application": "Milk and Cookies Activities",
         "version": "1.0.0"
     }
+
+
+# ============================================================
+# API ROUTERS
+# ============================================================
+
+app.include_router(auth_router)
 
 
 # ============================================================
