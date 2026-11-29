@@ -62,6 +62,8 @@ export default function Bingo({ onLeaderboard }) {
     const saveQueue = useRef([]);
     
     const queueRunning = useRef(false);
+
+    const queueRecovering = useRef(false);
     
     const latestCard = useRef(null);
     
@@ -215,6 +217,7 @@ async function publishCard() {
 
 }
     
+
 async function processSaveQueue() {
 
     if (queueRunning.current) return;
@@ -232,13 +235,24 @@ async function processSaveQueue() {
 
             const result = await bingoAPI.setSquare(
                 change.index,
-                change.completed
+                change.completed,
+                change.cardId
             );
 
             if (!result?.card) {
+
                 throw new Error(
                     "The server did not return your saved card."
                 );
+
+            }
+
+            if (result.card.card_id !== change.cardId) {
+
+                throw new Error(
+                    "Your active Bingo card has changed."
+                );
+
             }
 
             confirmedCard.current = result.card;
@@ -251,10 +265,20 @@ async function processSaveQueue() {
 
             for (const pending of saveQueue.current) {
 
+                if (
+                    pending.cardId !== result.card.card_id
+                ) {
+                    continue;
+                }
+
                 if (pending.completed) {
+
                     completed.add(pending.index);
+
                 } else {
+
                     completed.delete(pending.index);
+
                 }
 
             }
@@ -272,6 +296,10 @@ async function processSaveQueue() {
 
     } catch (error) {
 
+        queueRecovering.current = true;
+
+        setBusy(true);
+
         saveQueue.current = [];
 
         try {
@@ -279,6 +307,9 @@ async function processSaveQueue() {
             const result = await bingoAPI.getCard();
 
             synchronizeCard(result.card);
+
+            setShowPublishConfirm(false);
+            setPublication(null);
 
             setError(
                 "Some changes could not be saved. " +
@@ -300,9 +331,11 @@ async function processSaveQueue() {
 
     } finally {
 
+        queueRecovering.current = false;
         queueRunning.current = false;
         requestLock.current = false;
 
+        setBusy(false);
         setSavingSquares(false);
 
     }
@@ -316,10 +349,14 @@ function toggleSquare(index) {
 
     if (
         !currentCard ||
+        !currentCard.card_id ||
+        queueRecovering.current ||
         (requestLock.current && !queueRunning.current) ||
         currentCard.board[index] === null
     ) {
+
         return;
+
     }
 
     setError("");
@@ -350,8 +387,13 @@ function toggleSquare(index) {
     setCard(updatedCard);
 
     saveQueue.current.push({
+
         index,
-        completed: shouldComplete
+
+        completed: shouldComplete,
+
+        cardId: currentCard.card_id
+
     });
 
     processSaveQueue();
