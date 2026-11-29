@@ -407,3 +407,85 @@
     }
 
 }
+
+/* ============================================================
+   BINGO PUBLICATION
+   ============================================================ */
+
+.bingo-publication {
+    margin: 24px auto 16px;
+    padding: 24px 18px;
+    width: 100%;
+    box-sizing: border-box;
+    text-align: center;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 14px;
+    box-shadow:
+        inset 0 0 0 4px var(--color-background);
+}
+
+.publication-heart {
+    display: block;
+    font-size: 36px;
+    line-height: 1;
+    color: var(--color-heart);
+    margin-bottom: 12px;
+}
+
+.bingo-publication h3 {
+    margin: 0 0 10px;
+    font-size: 21px;
+    font-weight: normal;
+    color: var(--color-text);
+}
+
+.bingo-publication p {
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--color-text);
+    margin: 0 auto 18px;
+    max-width: 380px;
+}
+
+.bingo-publication small {
+    display: block;
+    margin-top: 14px;
+    font-size: 11px;
+    color: var(--color-muted);
+}
+
+.publish-button {
+    background: var(--color-completed);
+    border-color: var(--color-border);
+    color: var(--color-text);
+}
+
+.publish-button:hover:not(:disabled) {
+    background: var(--color-accent);
+}
+
+.publication-success {
+    background: var(--color-background);
+}
+
+.bingo-publication .bingo-actions {
+    flex-wrap: wrap;
+    justify-content: center;
+}
+
+@media (max-width: 480px) {
+
+    .bingo-publication {
+        padding: 18px 12px;
+    }
+
+    .bingo-publication h3 {
+        font-size: 18px;
+    }
+
+    .bingo-publication p {
+        font-size: 12px;
+    }
+
+}
