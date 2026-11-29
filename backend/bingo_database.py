@@ -583,4 +583,244 @@ def init_publication_db():
 
             )
         """)
+        
+# ============================================================
+# RESERVE BINGO PUBLICATION
+# ============================================================
+
+def reserve_publication(guild_id, user_id):
+
+    guild_id = str(guild_id)
+    user_id = str(user_id)
+
+    with connect() as conn:
+
+        row = conn.execute("""
+            SELECT board, completed, published_lines
+            FROM bingo_cards
+            WHERE guild_id = %s
+            AND user_id = %s
+            FOR UPDATE
+        """, (
+            guild_id,
+            user_id
+        )).fetchone()
+
+        card = format_card(row)
+
+        if card is None:
+
+            return {
+                "status": "no_card"
+            }
+
+        lines = count_bingo_lines(
+            card["completed"]
+        )
+
+        if lines == 0:
+
+            return {
+                "status": "no_bingo"
+            }
+
+        if lines <= card["published_lines"]:
+
+            return {
+                "status": "already_published"
+            }
+
+        active = conn.execute("""
+            SELECT status
+            FROM bingo_publications
+            WHERE guild_id = %s
+            AND user_id = %s
+            AND status IN ('pending', 'uncertain')
+            LIMIT 1
+        """, (
+            guild_id,
+            user_id
+        )).fetchone()
+
+        if active:
+
+            return {
+                "status": active[0]
+            }
+
+        settings_row = conn.execute("""
+            SELECT config
+            FROM bingo_settings
+            WHERE guild_id = %s
+        """, (
+            guild_id,
+        )).fetchone()
+
+        settings = (
+            settings_row[0]
+            if settings_row
+            else {}
+        )
+
+        channel_id = settings.get(
+            "publication_channel_id"
+        )
+
+        if not channel_id:
+
+            return {
+                "status": "no_channel"
+            }
+
+        result = conn.execute("""
+            INSERT INTO bingo_publications (
+                guild_id,
+                user_id,
+                lines,
+                status,
+                channel_id
+            )
+            VALUES (%s, %s, %s, 'pending', %s)
+
+            ON CONFLICT (
+                guild_id,
+                user_id,
+                lines
+            )
+
+            DO UPDATE SET
+                status = 'pending',
+                channel_id = EXCLUDED.channel_id,
+                message_id = NULL,
+                updated_at = CURRENT_TIMESTAMP
+
+            WHERE bingo_publications.status = 'failed'
+
+            RETURNING lines
+        """, (
+            guild_id,
+            user_id,
+            lines,
+            str(channel_id)
+        )).fetchone()
+
+        if result is None:
+
+            return {
+                "status": "already_reserved"
+            }
+
+        return {
+
+            "status": "reserved",
+
+            "card": card,
+
+            "lines": lines,
+
+            "channel_id": str(channel_id)
+
+        }
+
+
+# ============================================================
+# CONFIRM SUCCESSFUL PUBLICATION
+# ============================================================
+
+def confirm_publication(
+    guild_id,
+    user_id,
+    lines,
+    message_id
+):
+
+    guild_id = str(guild_id)
+    user_id = str(user_id)
+
+    with connect() as conn:
+
+        conn.execute("""
+            SELECT user_id
+            FROM bingo_cards
+            WHERE guild_id = %s
+            AND user_id = %s
+            FOR UPDATE
+        """, (
+            guild_id,
+            user_id
+        )).fetchone()
+
+        result = conn.execute("""
+            UPDATE bingo_publications
+            SET status = 'published',
+                message_id = %s,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE guild_id = %s
+            AND user_id = %s
+            AND lines = %s
+            AND status IN ('pending', 'uncertain')
+        """, (
+            str(message_id),
+            guild_id,
+            user_id,
+            int(lines)
+        ))
+
+        if result.rowcount != 1:
+
+            return False
+
+        conn.execute("""
+            UPDATE bingo_cards
+            SET published_lines = GREATEST(
+                    published_lines, %s
+                ),
+                updated_at = CURRENT_TIMESTAMP
+            WHERE guild_id = %s
+            AND user_id = %s
+        """, (
+            int(lines),
+            guild_id,
+            user_id
+        ))
+
+        return True
+
+
+# ============================================================
+# RECORD PUBLICATION FAILURE
+# ============================================================
+
+def fail_publication(
+    guild_id,
+    user_id,
+    lines,
+    uncertain=True
+):
+
+    status = (
+        "uncertain"
+        if uncertain
+        else "failed"
+    )
+
+    with connect() as conn:
+
+        result = conn.execute("""
+            UPDATE bingo_publications
+            SET status = %s,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE guild_id = %s
+            AND user_id = %s
+            AND lines = %s
+            AND status = 'pending'
+        """, (
+            status,
+            str(guild_id),
+            str(user_id),
+            int(lines)
+        ))
+
+        return result.rowcount == 1
+
 
