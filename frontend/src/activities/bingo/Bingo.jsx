@@ -716,7 +716,7 @@ function toggleSquare(index) {
     <button
         className="bingo-action"
         onClick={onLeaderboard}
-        disabled={busy || loading}
+        disabled={busy || loading || savingSquares}
     >
         ♡ Leaderboard
     </button>
@@ -747,7 +747,7 @@ function toggleSquare(index) {
 
         <button
             className="bingo-action publish-button"
-            disabled={busy || loading}
+            disabled={busy || loading || savingSquares}
             onClick={() => {
                 setShowPublishConfirm(true);
                 setPublication(null);
