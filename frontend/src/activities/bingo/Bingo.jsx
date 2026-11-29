@@ -1,70 +1,204 @@
 
-import React, { useState } from "react";
+import React, {
+    useState,
+    useEffect,
+    useRef
+} from "react";
 
 import LaceTrim from "../../components/LaceTrim.jsx";
 import SatinBow from "../../components/SatinBow.jsx";
 
+import { bingoAPI } from "../../api.js";
+
 import "./Bingo.css";
 
-const SAMPLE_BOARD = [
-    "Wipe timer killing us",
-    "Wrong loadout equipped",
-    "Killed by a teammate",
-    "First try encounter",
-    "Dying to a debuff timer",
 
-    "Encounter Triumph Failed",
-    "Accidental challenge completed",
-    "Completed the raid",
-    "Unholy greeting Moby",
-    "AFK without saying anything",
-
-    "Changing shaders",
-    "Using the bathroom",
-    null,
-    "Challenge Failed",
-    "Exotic engram drop",
-
-    "Strafing during DPS",
-    "Wipe",
-    "Getting blown up by your weapon",
-    "Red border completed",
-    "Ordering food",
-
-    "Flawless encounter",
-    "ASMR",
-    "Switching classes",
-    "Getting a phone call",
-    "Warlock jump"
-];
+// ============================================================
+// BINGO LINES
+// ============================================================
 
 const BINGO_LINES = [
 
-    // Horizontal
     [0, 1, 2, 3, 4],
     [5, 6, 7, 8, 9],
     [10, 11, 12, 13, 14],
     [15, 16, 17, 18, 19],
     [20, 21, 22, 23, 24],
 
-    // Vertical
     [0, 5, 10, 15, 20],
     [1, 6, 11, 16, 21],
     [2, 7, 12, 17, 22],
     [3, 8, 13, 18, 23],
     [4, 9, 14, 19, 24],
 
-    // Diagonal
     [0, 6, 12, 18, 24],
     [4, 8, 12, 16, 20]
 
 ];
 
+
+// ============================================================
+// BINGO ACTIVITY
+// ============================================================
+
 export default function Bingo() {
 
-    const [board] = useState(SAMPLE_BOARD);
+    const [card, setCard] = useState(null);
 
-    const [completed, setCompleted] = useState([12]);
+    const [loading, setLoading] = useState(true);
+
+    const [busy, setBusy] = useState(false);
+
+    const [error, setError] = useState("");
+
+    const [loadFailed, setLoadFailed] = useState(false);
+
+    const requestLock = useRef(false);
+
+
+// ============================================================
+// LOAD EXISTING CARD
+// ============================================================
+
+    async function loadCard() {
+
+        if (requestLock.current) return;
+
+        requestLock.current = true;
+
+        setLoading(true);
+        setError("");
+        setLoadFailed(false);
+
+        try {
+
+            const result = await bingoAPI.getCard();
+
+            setCard(result.card);
+
+        } catch (error) {
+
+            setError(error.message);
+            setLoadFailed(true);
+
+        } finally {
+
+            setLoading(false);
+            requestLock.current = false;
+
+        }
+
+    }
+
+    useEffect(() => {
+
+        loadCard();
+
+    }, []);
+
+
+// ============================================================
+// GENERATE NEW CARD
+// ============================================================
+
+    async function generateCard() {
+
+        if (requestLock.current) return;
+
+        requestLock.current = true;
+
+        setBusy(true);
+        setError("");
+
+        try {
+
+            const result = await bingoAPI.generateCard();
+
+            setCard(result.card);
+
+        } catch (error) {
+
+            setError(error.message);
+
+        } finally {
+
+            setBusy(false);
+            requestLock.current = false;
+
+        }
+
+    }
+
+
+// ============================================================
+// SAVE SQUARE COMPLETION
+// ============================================================
+
+    async function toggleSquare(index) {
+
+        if (
+            !card ||
+            requestLock.current ||
+            card.board[index] === null
+        ) {
+            return;
+        }
+
+        requestLock.current = true;
+
+        setBusy(true);
+        setError("");
+
+        const shouldComplete =
+            !card.completed.includes(index);
+
+        try {
+
+            const result = await bingoAPI.setSquare(
+                index,
+                shouldComplete
+            );
+
+            setCard(result.card);
+
+        } catch (error) {
+
+            setError(error.message);
+
+            // Reload the saved state if the request failed.
+
+            try {
+
+                const result = await bingoAPI.getCard();
+
+                setCard(result.card);
+
+            } catch {
+
+                setError(
+                    "Unable to confirm saved progress. " +
+                    "Please refresh your card."
+                );
+
+            }
+
+        } finally {
+
+            setBusy(false);
+            requestLock.current = false;
+
+        }
+
+    }
+
+
+// ============================================================
+// CARD STATISTICS
+// ============================================================
+
+    const board = card?.board ?? [];
+
+    const completed = card?.completed ?? [];
 
     const completedLines = BINGO_LINES.filter(
         line => line.every(
@@ -76,33 +210,14 @@ export default function Bingo() {
         completedLines.flat()
     );
 
-    const progress = (
-        completed.length / board.length
-    ) * 100;
+    const progress = completed.length / 25 * 100;
 
-    const blackout = completed.length === board.length;
+    const blackout = completed.length === 25;
 
-    function toggleSquare(index) {
 
-        if (board[index] === null) {
-            return;
-        }
-
-        setCompleted(previous => {
-
-            if (previous.includes(index)) {
-
-                return previous.filter(
-                    square => square !== index
-                );
-
-            }
-
-            return [...previous, index];
-
-        });
-
-    }
+// ============================================================
+// INTERFACE
+// ============================================================
 
     return (
 
@@ -130,158 +245,261 @@ export default function Bingo() {
 
                 </header>
 
-                <div className="bingo-letters">
-
-                    {["B", "I", "N", "G", "O"].map(
-                        letter => (
-
-                            <span key={letter}>
-                                {letter}
-                            </span>
-
-                        )
-                    )}
-
-                </div>
-
-                <div
-                    className="bingo-grid"
-                    role="group"
-                    aria-label="Bingo card"
-                >
-
-                    {board.map((challenge, index) => {
-
-                        const isFree = challenge === null;
-
-                        const isCompleted =
-                            completed.includes(index);
-
-                        const isWinning =
-                            winningSquares.has(index);
-
-                        const classes = [
-
-                            "bingo-square",
-
-                            isCompleted
-                                ? "completed"
-                                : "",
-
-                            isFree
-                                ? "free-square"
-                                : "",
-
-                            isWinning
-                                ? "winning-square"
-                                : ""
-
-                        ].filter(Boolean).join(" ");
-
-                        return (
-
-                            <button
-                                key={index}
-                                type="button"
-                                className={classes}
-                                disabled={isFree}
-                                aria-pressed={isCompleted}
-                                onClick={() => toggleSquare(index)}
-                            >
-
-                                <span className="square-text">
-
-                                    {isFree
-                                        ? "FREE"
-                                        : challenge}
-
-                                </span>
-
-                                {isCompleted && (
-
-                                    <span
-                                        className="square-heart"
-                                        aria-hidden="true"
-                                    >
-                                        ♥
-                                    </span>
-
-                                )}
-
-                            </button>
-
-                        );
-
-                    })}
-
-                </div>
-
-                <div className="bingo-stats">
-
-                    <div className="bingo-stat">
-
-                        <span className="stat-label">
-                            Completed squares
-                        </span>
-
-                        <strong>
-                            {completed.length}/25
-                        </strong>
-
-                    </div>
-
-                    <div className="bingo-stat">
-
-                        <span className="stat-label">
-                            Bingo lines
-                        </span>
-
-                        <strong>
-                            {completedLines.length}/12
-                        </strong>
-
-                    </div>
-
-                </div>
-
-                <div
-                    className="bingo-progress"
-                    role="progressbar"
-                    aria-label="Card completion"
-                    aria-valuemin={0}
-                    aria-valuemax={25}
-                    aria-valuenow={completed.length}
-                >
+                {error && (
 
                     <div
-                        className="bingo-progress-fill"
-                        style={{
-                            width: `${progress}%`
-                        }}
-                    />
+                        className="bingo-error"
+                        role="alert"
+                    >
+                        {error}
+                    </div>
 
-                </div>
+                )}
 
-                <div
-                    className="bingo-celebration"
-                    aria-live="polite"
-                >
+                {loading ? (
 
-                    {blackout ? (
+                    <div className="bingo-empty">
 
-                        <span>
-                            ♡ BLACKOUT! ♡
+                        <span className="loading-heart">
+                            ♡
                         </span>
 
-                    ) : completedLines.length > 0 ? (
+                        <p>
+                            Opening your Bingo card...
+                        </p>
 
-                        <span>
-                            ♡ BINGO! ♡
+                    </div>
+
+                ) : loadFailed ? (
+
+                    <div className="bingo-empty">
+
+                        <button
+                            className="bingo-action"
+                            onClick={loadCard}
+                        >
+                            Try Again
+                        </button>
+
+                    </div>
+
+                ) : !card ? (
+
+                    <div className="bingo-empty">
+
+                        <span className="empty-heart">
+                            ♡
                         </span>
 
-                    ) : null}
+                        <h2>
+                            Your Personal Bingo Card
+                        </h2>
 
-                </div>
+                        <p>
+                            A little collection of challenges,
+                            made just for you.
+                        </p>
+
+                        <button
+                            className="bingo-action"
+                            onClick={generateCard}
+                            disabled={busy}
+                        >
+
+                            {busy
+                                ? "Creating your card..."
+                                : "♡ Generate My Card"}
+
+                        </button>
+
+                    </div>
+
+                ) : (
+
+                    <>
+
+                        <div className="bingo-letters">
+
+                            {["B", "I", "N", "G", "O"].map(
+                                letter => (
+
+                                    <span key={letter}>
+                                        {letter}
+                                    </span>
+
+                                )
+                            )}
+
+                        </div>
+
+                        <div
+                            className="bingo-grid"
+                            role="group"
+                            aria-label="Bingo card"
+                            aria-busy={busy}
+                        >
+
+                            {board.map((challenge, index) => {
+
+                                const isFree =
+                                    challenge === null;
+
+                                const isCompleted =
+                                    completed.includes(index);
+
+                                const isWinning =
+                                    winningSquares.has(index);
+
+                                const classes = [
+
+                                    "bingo-square",
+
+                                    isCompleted
+                                        ? "completed"
+                                        : "",
+
+                                    isFree
+                                        ? "free-square"
+                                        : "",
+
+                                    isWinning
+                                        ? "winning-square"
+                                        : ""
+
+                                ].filter(Boolean).join(" ");
+
+                                return (
+
+                                    <button
+                                        key={index}
+                                        type="button"
+                                        className={classes}
+                                        disabled={isFree || busy}
+                                        aria-pressed={isCompleted}
+                                        onClick={() =>
+                                            toggleSquare(index)
+                                        }
+                                    >
+
+                                        <span className="square-text">
+
+                                            {isFree
+                                                ? "FREE"
+                                                : challenge}
+
+                                        </span>
+
+                                        {isCompleted && (
+
+                                            <span
+                                                className="square-heart"
+                                                aria-hidden="true"
+                                            >
+                                                ♥
+                                            </span>
+
+                                        )}
+
+                                    </button>
+
+                                );
+
+                            })}
+
+                        </div>
+
+                        <div className="bingo-stats">
+
+                            <div className="bingo-stat">
+
+                                <span className="stat-label">
+                                    Completed squares
+                                </span>
+
+                                <strong>
+                                    {completed.length}/25
+                                </strong>
+
+                            </div>
+
+                            <div className="bingo-stat">
+
+                                <span className="stat-label">
+                                    Bingo lines
+                                </span>
+
+                                <strong>
+                                    {completedLines.length}/12
+                                </strong>
+
+                            </div>
+
+                        </div>
+
+                        <div
+                            className="bingo-progress"
+                            role="progressbar"
+                            aria-label="Card completion"
+                            aria-valuemin={0}
+                            aria-valuemax={25}
+                            aria-valuenow={completed.length}
+                        >
+
+                            <div
+                                className="bingo-progress-fill"
+                                style={{
+                                    width: `${progress}%`
+                                }}
+                            />
+
+                        </div>
+
+                        <div
+                            className="bingo-celebration"
+                            aria-live="polite"
+                        >
+
+                            {blackout ? (
+
+                                <span>
+                                    ♡ BLACKOUT! ♡
+                                </span>
+
+                            ) : completedLines.length > 0 ? (
+
+                                <span>
+                                    ♡ BINGO! ♡
+                                </span>
+
+                            ) : null}
+
+                        </div>
+
+                        <div className="bingo-save-status">
+
+                            {busy
+                                ? "Saving your progress..."
+                                : error
+                                    ? "Please check your progress"
+                                    : "♡ Progress saved"}
+
+                        </div>
+
+                        <div className="bingo-actions">
+
+                            <button
+                                className="bingo-action"
+                                onClick={loadCard}
+                                disabled={busy}
+                            >
+                                Refresh Card
+                            </button>
+
+                        </div>
+
+                    </>
+
+                )}
 
                 <footer className="bingo-footer">
 
