@@ -657,7 +657,7 @@ function toggleSquare(index) {
                             <button
                                 className="bingo-action"
                                 onClick={loadCard}
-                                disabled={busy}
+                                disabled={busy || savingSquares}
                             >
                                 Refresh Card
                             </button>
