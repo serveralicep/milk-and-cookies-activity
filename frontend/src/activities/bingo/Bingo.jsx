@@ -900,7 +900,9 @@ function toggleSquare(index) {
 
 
                 
-{card?.can_publish && !showPublishConfirm && (
+{card?.can_publish &&
+    !showPublishConfirm &&
+    !showRegenerateConfirm && (
 
     <div className="bingo-publication">
 
