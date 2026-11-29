@@ -309,7 +309,7 @@ def get_card(guild_id, user_id):
     with connect() as conn:
 
         row = conn.execute("""
-            SELECT board, completed, published_lines
+            SELECT board, completed, published_lines, card_id
             FROM bingo_cards
             WHERE guild_id = %s
             AND user_id = %s
@@ -349,7 +349,7 @@ def create_card(guild_id, user_id, board, completed=None):
         ))
 
         row = conn.execute("""
-            SELECT board, completed, published_lines
+            SELECT board, completed, published_lines, card_id
             FROM bingo_cards
             WHERE guild_id = %s
             AND user_id = %s
@@ -375,7 +375,7 @@ def toggle_square(guild_id, user_id, square):
     with connect() as conn:
 
         row = conn.execute("""
-            SELECT board, completed, published_lines
+            SELECT board, completed, published_lines, card_id
             FROM bingo_cards
             WHERE guild_id = %s
             AND user_id = %s
@@ -439,7 +439,7 @@ def set_square_completion(
     with connect() as conn:
 
         row = conn.execute("""
-            SELECT board, completed, published_lines
+            SELECT board, completed, published_lines, card_id
             FROM bingo_cards
             WHERE guild_id = %s
             AND user_id = %s
@@ -653,7 +653,7 @@ def reserve_publication(guild_id, user_id):
     with connect() as conn:
 
         row = conn.execute("""
-            SELECT board, completed, published_lines
+            SELECT board, completed, published_lines, card_id
             FROM bingo_cards
             WHERE guild_id = %s
             AND user_id = %s
