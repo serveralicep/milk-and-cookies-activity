@@ -52,6 +52,10 @@ export default function Bingo({ onLeaderboard }) {
     const [error, setError] = useState("");
 
     const [loadFailed, setLoadFailed] = useState(false);
+    
+    const [showPublishConfirm, setShowPublishConfirm] = useState(false);
+    
+    const [publication, setPublication] = useState(null);
 
     const requestLock = useRef(false);
 
@@ -133,6 +137,62 @@ export default function Bingo({ onLeaderboard }) {
 // ============================================================
 // SAVE SQUARE COMPLETION
 // ============================================================
+
+    
+async function publishCard() {
+
+    if (
+        !card?.can_publish ||
+        requestLock.current
+    ) {
+        return;
+    }
+
+    requestLock.current = true;
+
+    setBusy(true);
+    setError("");
+    setPublication(null);
+    setShowPublishConfirm(false);
+
+    try {
+
+        const result = await bingoAPI.publishCard();
+
+        setCard(result.card);
+
+        setPublication({
+            messageUrl: result.message_url
+        });
+
+    } catch (error) {
+
+        setError(error.message);
+
+        try {
+
+            const result = await bingoAPI.getCard();
+
+            setCard(result.card);
+
+        } catch {
+
+            setError(
+                "Unable to verify publication status. " +
+                "Please refresh your card."
+            );
+
+        }
+
+    } finally {
+
+        setBusy(false);
+
+        requestLock.current = false;
+
+    }
+
+}
 
     async function toggleSquare(index) {
 
@@ -515,6 +575,117 @@ export default function Bingo({ onLeaderboard }) {
 </div>
 
 
+
+                
+{card?.can_publish && !showPublishConfirm && (
+
+    <div className="bingo-publication">
+
+        <span className="publication-heart">
+            ♡
+        </span>
+
+        <h3>
+            {card.blackout
+                ? "Congratulations on your Blackout!"
+                : "You achieved Bingo!"}
+        </h3>
+
+        <p>
+            Would you like to share your achievement
+            with the community?
+        </p>
+
+        <button
+            className="bingo-action publish-button"
+            disabled={busy || loading}
+            onClick={() => {
+                setShowPublishConfirm(true);
+                setPublication(null);
+            }}
+        >
+            ♡ Publish My Card
+        </button>
+
+        <small>
+            Your card remains private unless
+            you choose to publish it.
+        </small>
+
+    </div>
+
+)}
+
+{card?.can_publish && showPublishConfirm && (
+
+    <div className="bingo-publication">
+
+        <span className="publication-heart">
+            ♡
+        </span>
+
+        <h3>Share your achievement?</h3>
+
+        <p>
+            An image of your current Bingo card
+            will be posted in your server's
+            designated publication channel.
+        </p>
+
+        <div className="bingo-actions">
+
+            <button
+                className="bingo-action publish-button"
+                disabled={busy}
+                onClick={publishCard}
+            >
+                Confirm Publication
+            </button>
+
+            <button
+                className="bingo-action"
+                disabled={busy}
+                onClick={() =>
+                    setShowPublishConfirm(false)
+                }
+            >
+                Keep Private
+            </button>
+
+        </div>
+
+    </div>
+
+)}
+
+{publication && (
+
+    <div
+        className="bingo-publication publication-success"
+        role="status"
+    >
+
+        <span className="publication-heart">
+            ♥
+        </span>
+
+        <h3>Your card has been published!</h3>
+
+        <p>
+            Your achievement has been shared
+            with the community.
+        </p>
+
+        <button
+            className="bingo-action"
+            onClick={() => setPublication(null)}
+        >
+            Continue Playing
+        </button>
+
+    </div>
+
+)}
 
                 <footer className="bingo-footer">
 
