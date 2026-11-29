@@ -35,7 +35,7 @@ from backend.bingo_database import (
     count_bingo_lines,
     get_leaderboard
 )
-
+from backend.bingo_publication import publish_bingo_card
 
 router = APIRouter(prefix="/api/bingo")
 
@@ -339,3 +339,113 @@ async def retrieve_leaderboard(
     return {
         "leaderboard": leaderboard
     }
+    
+# ============================================================
+# PUBLISH PERSONAL BINGO CARD
+# ============================================================
+
+@router.post("/publish")
+async def publish_card(
+    session=Depends(get_bingo_session)
+):
+
+    result = await publish_bingo_card(
+
+        session["guild_id"],
+
+        session["user_id"]
+
+    )
+
+    status = result["status"]
+
+    if status == "published":
+
+        card = await run_in_threadpool(
+            get_card,
+            session["guild_id"],
+            session["user_id"]
+        )
+
+        return {
+
+            **card_response(card),
+
+            "published": True,
+
+            "message_url": result["message_url"]
+
+        }
+
+    errors = {
+
+        "no_card": (
+            404,
+            "You do not have a Bingo card yet."
+        ),
+
+        "no_bingo": (
+            409,
+            "You need to achieve Bingo before publishing."
+        ),
+
+        "already_published": (
+            409,
+            "You have already published this achievement."
+        ),
+
+        "already_reserved": (
+            409,
+            "This achievement has already been reserved."
+        ),
+
+        "pending": (
+            409,
+            "Your previous publication is still pending."
+        ),
+
+        "uncertain": (
+            409,
+            "Your previous publication needs to be "
+            "verified before you can publish again."
+        ),
+
+        "no_channel": (
+            409,
+            "The publication channel has not been configured."
+        ),
+
+        "invalid_channel": (
+            409,
+            "The configured publication channel is invalid."
+        ),
+
+        "not_configured": (
+            503,
+            "Bingo publication is temporarily unavailable."
+        ),
+
+        "failed": (
+            502,
+            "Your card could not be published. "
+            "Please try again later."
+        )
+
+    }
+
+    status_code, detail = errors.get(
+
+        status,
+
+        (
+            500,
+            "An unexpected publication error occurred."
+        )
+
+    )
+
+    raise HTTPException(
+        status_code=status_code,
+        detail=detail
+    )
+
