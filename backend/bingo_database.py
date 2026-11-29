@@ -423,11 +423,13 @@ def toggle_square(guild_id, user_id, square):
 # SET SQUARE COMPLETION (ACTIVITY)
 # ============================================================
 
+
 def set_square_completion(
     guild_id,
     user_id,
     square,
-    is_completed
+    is_completed,
+    expected_card_id=None
 ):
 
     if type(square) is not int or not 0 <= square <= 24:
@@ -454,6 +456,16 @@ def set_square_completion(
         if card is None:
             return None
 
+        # Prevent changes intended for an older card.
+
+        if (
+            expected_card_id is not None
+            and card["card_id"] != str(expected_card_id)
+        ):
+            raise ValueError(
+                "This Bingo card is no longer active."
+            )
+
         # Free squares cannot be modified.
 
         if card["board"][square] is None:
@@ -477,17 +489,17 @@ def set_square_completion(
                 updated_at = CURRENT_TIMESTAMP
             WHERE guild_id = %s
             AND user_id = %s
+            AND card_id = %s
         """, (
             Jsonb(completed),
             str(guild_id),
-            str(user_id)
+            str(user_id),
+            card["card_id"]
         ))
 
         card["completed"] = completed
 
         return card
-
-
 
 # ============================================================
 # BINGO DETECTION
