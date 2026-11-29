@@ -182,7 +182,7 @@ async function publishCard() {
 
         const result = await bingoAPI.publishCard();
 
-        setCard(result.card);
+        synchronizeCard(result.card);
 
         setPublication({
             messageUrl: result.message_url
@@ -196,7 +196,7 @@ async function publishCard() {
 
             const result = await bingoAPI.getCard();
 
-            setCard(result.card);
+            synchronizeCard(result.card);
 
         } catch {
 
