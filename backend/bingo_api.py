@@ -313,7 +313,10 @@ def regenerate_personal_card(
 # SQUARE COMPLETION REQUEST
 # ============================================================
 
+
 class SquareRequest(BaseModel):
+
+    card_id: UUID | None = None
 
     index: int = Field(
         ge=0,
@@ -324,9 +327,11 @@ class SquareRequest(BaseModel):
     completed: StrictBool
 
 
+
 # ============================================================
 # UPDATE SQUARE
 # ============================================================
+
 
 @router.post("/square")
 def update_square(
@@ -337,17 +342,28 @@ def update_square(
 
 ):
 
-    card = set_square_completion(
+    try:
 
-        session["guild_id"],
+        card = set_square_completion(
 
-        session["user_id"],
+            session["guild_id"],
 
-        request.index,
+            session["user_id"],
 
-        request.completed
+            request.index,
 
-    )
+            request.completed,
+
+            expected_card_id=request.card_id
+
+        )
+
+    except ValueError as error:
+
+        raise HTTPException(
+            status_code=409,
+            detail=str(error)
+        )
 
     if card is None:
 
@@ -357,8 +373,6 @@ def update_square(
         )
 
     return card_response(card)
-
-
 
 # ============================================================
 # SERVER LEADERBOARD
