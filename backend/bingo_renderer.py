@@ -12,11 +12,11 @@ def render_bingo_card(card, username):
     width = 1100
     height = 1280
 
-    ivory = "#FAF5EF"
-    pink = "#E8C5D0"
-    border = "#C9A0AD"
-    dark = "#62454F"
-    white = "#FFFDF9"
+    ivory = "#F7F5F0"
+    pink = "#DCD9D7"
+    border = "#C9C7C5"
+    dark = "#4D4B4E"
+    white = "#FFFEFC"
 
     image = Image.new(
         "RGB",
