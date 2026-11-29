@@ -500,6 +500,21 @@ export default function Bingo({ onLeaderboard }) {
                     </>
 
                 )}
+                
+                
+<div className="bingo-actions">
+
+    <button
+        className="bingo-action"
+        onClick={onLeaderboard}
+        disabled={busy || loading}
+    >
+        ♡ Leaderboard
+    </button>
+
+</div>
+
+
 
                 <footer className="bingo-footer">
 
