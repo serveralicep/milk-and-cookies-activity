@@ -21,10 +21,7 @@ from pydantic import (
 
 from starlette.concurrency import run_in_threadpool
 
-from backend.auth import (
-    verify_discord_user,
-    verify_guild_membership
-)
+from backend.auth import verify_discord_session
 from backend.discord_members import get_member_profiles
 from backend.bingo_database import (
     get_settings,
@@ -68,15 +65,12 @@ async def get_bingo_session(
 
     access_token = credentials.credentials
 
-    user = await verify_discord_user(
-        access_token
+    
+    user = await verify_discord_session(
+        access_token,
+        guild_id
     )
 
-    await verify_guild_membership(
-        access_token,
-        guild_id,
-        str(user["id"])
-    )
     settings = await run_in_threadpool(
         get_settings,
         guild_id
