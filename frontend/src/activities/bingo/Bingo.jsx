@@ -214,6 +214,101 @@ async function publishCard() {
     }
 
 }
+    
+async function processSaveQueue() {
+
+    if (queueRunning.current) return;
+
+    queueRunning.current = true;
+    requestLock.current = true;
+
+    setSavingSquares(true);
+
+    try {
+
+        while (saveQueue.current.length > 0) {
+
+            const change = saveQueue.current[0];
+
+            const result = await bingoAPI.setSquare(
+                change.index,
+                change.completed
+            );
+
+            if (!result?.card) {
+                throw new Error(
+                    "The server did not return your saved card."
+                );
+            }
+
+            confirmedCard.current = result.card;
+
+            saveQueue.current.shift();
+
+            const completed = new Set(
+                result.card.completed
+            );
+
+            for (const pending of saveQueue.current) {
+
+                if (pending.completed) {
+                    completed.add(pending.index);
+                } else {
+                    completed.delete(pending.index);
+                }
+
+            }
+
+            const updatedCard = {
+                ...result.card,
+                completed: [...completed]
+            };
+
+            latestCard.current = updatedCard;
+
+            setCard(updatedCard);
+
+        }
+
+    } catch (error) {
+
+        saveQueue.current = [];
+
+        try {
+
+            const result = await bingoAPI.getCard();
+
+            synchronizeCard(result.card);
+
+            setError(
+                "Some changes could not be saved. " +
+                "Your saved card has been restored."
+            );
+
+        } catch {
+
+            synchronizeCard(confirmedCard.current);
+
+            setLoadFailed(true);
+
+            setError(
+                "Unable to verify saved progress. " +
+                "Please reload your card."
+            );
+
+        }
+
+    } finally {
+
+        queueRunning.current = false;
+        requestLock.current = false;
+
+        setSavingSquares(false);
+
+    }
+
+}
+
 
     async function toggleSquare(index) {
 
