@@ -1,6 +1,8 @@
 
 import random
 
+from uuid import UUID
+
 from fastapi import (
     APIRouter,
     Depends,
@@ -23,15 +25,18 @@ from starlette.concurrency import run_in_threadpool
 
 from backend.auth import verify_discord_session
 from backend.discord_members import get_member_profiles
+
 from backend.bingo_database import (
     get_settings,
     get_challenges,
     get_card,
     create_card,
+    regenerate_card,
     set_square_completion,
     count_bingo_lines,
     get_leaderboard
 )
+
 from backend.bingo_publication import publish_bingo_card
 
 router = APIRouter(prefix="/api/bingo")
@@ -215,6 +220,94 @@ def generate_card(
 
     return card_response(card)
 
+
+# ============================================================
+# REGENERATE PERSONAL BINGO CARD
+# ============================================================
+
+class RegenerateRequest(BaseModel):
+
+    card_id: UUID
+
+
+@router.post("/card/regenerate")
+def regenerate_personal_card(
+
+    request: RegenerateRequest,
+
+    session=Depends(get_bingo_session)
+
+):
+
+    guild_id = session["guild_id"]
+
+    user_id = session["user_id"]
+
+    settings = session["settings"]
+
+    free_space = settings.get(
+        "free_space",
+        True
+    )
+
+    challenges = get_challenges(
+        guild_id
+    )
+
+    challenge_texts = [
+        challenge["text"]
+        for challenge in challenges
+    ]
+
+    required = 24 if free_space else 25
+
+    if len(challenge_texts) < required:
+
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"This server needs at least "
+                f"{required} Bingo challenges."
+            )
+        )
+
+    board = random.sample(
+        challenge_texts,
+        required
+    )
+
+    completed = []
+
+    if free_space:
+
+        board.insert(12, None)
+
+        completed.append(12)
+
+    try:
+
+        card = regenerate_card(
+
+            guild_id,
+
+            user_id,
+
+            board,
+
+            completed,
+
+            str(request.card_id)
+
+        )
+
+    except ValueError as error:
+
+        raise HTTPException(
+            status_code=409,
+            detail=str(error)
+        )
+
+    return card_response(card)
 
 # ============================================================
 # SQUARE COMPLETION REQUEST
