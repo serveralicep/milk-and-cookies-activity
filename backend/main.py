@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from backend.auth import router as auth_router
+from backend.bingo_api import router as bingo_router
 
 
 # ============================================================
@@ -39,7 +40,7 @@ async def health_check():
 # ============================================================
 
 app.include_router(auth_router)
-
+app.include_router(bingo_router)
 
 # ============================================================
 # FRONTEND
