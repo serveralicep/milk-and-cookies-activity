@@ -644,7 +644,7 @@ function toggleSquare(index) {
 
                         <div className="bingo-save-status">
 
-                            {busy
+                            {busy || savingSquares
                                 ? "Saving your progress..."
                                 : error
                                     ? "Please check your progress"
