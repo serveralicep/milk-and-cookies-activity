@@ -108,6 +108,7 @@ async def publish_bingo_card(
                     db.fail_publication,
                     guild_id,
                     user_id,
+                    card_id,
                     lines,
                     False
                 )
@@ -240,6 +241,7 @@ async def publish_bingo_card(
                     db.fail_publication,
                     guild_id,
                     user_id,
+                    card_id,
                     lines,
                     False
                 )
@@ -277,6 +279,7 @@ async def publish_bingo_card(
                 db.fail_publication,
                 guild_id,
                 user_id,
+                card_id,
                 lines,
                 True
             )
@@ -335,6 +338,7 @@ async def publish_bingo_card(
                 db.fail_publication,
                 guild_id,
                 user_id,
+                card_id,
                 lines,
                 send_started
             )
