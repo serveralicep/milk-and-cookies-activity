@@ -1,4 +1,3 @@
-
 import os
 import uuid
 import random
@@ -850,16 +849,21 @@ def attach_verified_lines(
 def require_published_collection(
     conn,
     guild_id,
-    collection_id
+    collection_id,
+    *,
+    for_update=True
 ):
 
-    collection = lock_collection(
-        conn,
-        guild_id,
-        collection_id
-    )
+    if for_update:
+        collection = lock_collection(conn, guild_id, collection_id)
+    else:
+        collection = format_collection(conn.execute("""
+            SELECT * FROM bingo_collections
+            WHERE guild_id = %s AND collection_id = %s
+            FOR SHARE
+        """, (str(guild_id), str(collection_id))).fetchone())
 
-    if not collection["is_published"]:
+    if collection is None or not collection["is_published"]:
 
         raise ValueError(
             "This Bingo collection is not available."
@@ -2909,7 +2913,8 @@ def get_leaderboard(
         require_published_collection(
             conn,
             guild_id,
-            collection_id
+            collection_id,
+            for_update=False
         )
 
         rows = conn.execute("""
@@ -3012,7 +3017,8 @@ def get_personal_statistics(
         require_published_collection(
             conn,
             guild_id,
-            collection_id
+            collection_id,
+            for_update=False
         )
 
         verified = conn.execute("""
@@ -3063,7 +3069,8 @@ def get_personal_statistics(
         )).fetchone()
 
         publications = conn.execute("""
-            SELECT COUNT(*) AS total
+            SELECT COUNT(*) AS total,
+                   COUNT(DISTINCT card_id) AS cards
 
             FROM bingo_publications
 
@@ -3142,6 +3149,10 @@ def get_personal_statistics(
             ),
 
             "published_cards": int(
+                publications["cards"]
+            ),
+
+            "publication_count": int(
                 publications["total"]
             ),
 
@@ -3215,9 +3226,3 @@ def get_personal_rank(
             leaderboard
         )
     }
-
-
-
-
-
-
