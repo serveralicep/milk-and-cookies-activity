@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.auth import router as auth_router
 from backend.bingo_api import router as bingo_router
+from backend.bingo_studio import router as studio_router
 from backend.bingo_database import (
     init_bingo_db,
     init_publication_db
@@ -45,6 +46,7 @@ async def health_check():
 
 app.include_router(auth_router)
 app.include_router(bingo_router)
+app.include_router(studio_router)
 
 # ============================================================
 # DATABASE INITIALIZATION
