@@ -351,3 +351,369 @@ def get_verification_channel(
         config.get("verification_channel_id")
         or settings.get("verification_channel_id")
     )
+    
+# ============================================================
+# COLLECTION CHALLENGE POOL
+# ============================================================
+
+def lock_collection(conn, guild_id, collection_id):
+
+    row = conn.execute("""
+        SELECT *
+        FROM bingo_collections
+        WHERE guild_id = %s
+        AND collection_id = %s
+        FOR UPDATE
+    """, (
+        str(guild_id),
+        str(collection_id)
+    )).fetchone()
+
+    if row is None:
+        raise ValueError(
+            "Bingo collection not found."
+        )
+
+    return format_collection(row)
+
+
+def required_challenges(collection):
+
+    config = collection["config"]
+
+    if config.get("board_size", 5) != 5:
+        raise ValueError(
+            "Only 5 x 5 boards are currently supported."
+        )
+
+    return (
+        24
+        if config.get("free_space", True)
+        else 25
+    )
+
+
+# ============================================================
+# GET COLLECTION CHALLENGES
+# ============================================================
+
+def get_challenges(guild_id, collection_id):
+
+    with connect() as conn:
+
+        rows = conn.execute("""
+            SELECT challenge_id, challenge
+            FROM bingo_challenges
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+
+            ORDER BY challenge_id
+
+        """, (
+            str(guild_id),
+            str(collection_id)
+        )).fetchall()
+
+        return [
+            {
+                "id": row["challenge_id"],
+                "text": row["challenge"]
+            }
+            for row in rows
+        ]
+
+
+# ============================================================
+# VALIDATE CHALLENGE TEXT
+# ============================================================
+
+def clean_challenge(text):
+
+    text = text.strip()
+
+    if not 1 <= len(text) <= 80:
+
+        raise ValueError(
+            "Challenges must contain "
+            "between 1 and 80 characters."
+        )
+
+    if "\n" in text or "\r" in text:
+
+        raise ValueError(
+            "Enter one challenge per line."
+        )
+
+    return text
+
+
+# ============================================================
+# ADD COLLECTION CHALLENGES
+# ============================================================
+
+def add_challenges(
+    guild_id,
+    collection_id,
+    challenges
+):
+
+    guild_id = str(guild_id)
+    collection_id = str(collection_id)
+
+    challenges = [
+        clean_challenge(text)
+        for text in challenges
+    ]
+
+    added = 0
+
+    with connect() as conn:
+
+        lock_collection(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+        rows = conn.execute("""
+            SELECT challenge
+            FROM bingo_challenges
+            WHERE guild_id = %s
+            AND collection_id = %s
+        """, (
+            guild_id,
+            collection_id
+        )).fetchall()
+
+        existing = {
+            row["challenge"].casefold()
+            for row in rows
+        }
+
+        for text in challenges:
+
+            if text.casefold() in existing:
+                continue
+
+            conn.execute("""
+                INSERT INTO bingo_challenges (
+                    guild_id,
+                    collection_id,
+                    challenge
+                )
+
+                VALUES (%s, %s, %s)
+
+            """, (
+                guild_id,
+                collection_id,
+                text
+            ))
+
+            existing.add(text.casefold())
+
+            added += 1
+
+    return added
+
+
+# ============================================================
+# EDIT COLLECTION CHALLENGE
+# ============================================================
+
+def edit_challenge(
+    guild_id,
+    collection_id,
+    challenge_id,
+    text
+):
+
+    text = clean_challenge(text)
+
+    guild_id = str(guild_id)
+    collection_id = str(collection_id)
+    challenge_id = int(challenge_id)
+
+    with connect() as conn:
+
+        lock_collection(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+        rows = conn.execute("""
+            SELECT challenge_id, challenge
+            FROM bingo_challenges
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+
+        """, (
+            guild_id,
+            collection_id
+        )).fetchall()
+
+        for row in rows:
+
+            if (
+                row["challenge_id"] != challenge_id
+
+                and row["challenge"].casefold()
+                == text.casefold()
+            ):
+
+                raise ValueError(
+                    "This challenge already exists "
+                    "in the collection."
+                )
+
+        result = conn.execute("""
+            UPDATE bingo_challenges
+
+            SET challenge = %s
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND challenge_id = %s
+
+        """, (
+            text,
+            guild_id,
+            collection_id,
+            challenge_id
+        ))
+
+        return result.rowcount == 1
+
+
+# ============================================================
+# DELETE COLLECTION CHALLENGE
+# ============================================================
+
+def delete_challenge(
+    guild_id,
+    collection_id,
+    challenge_id
+):
+
+    guild_id = str(guild_id)
+    collection_id = str(collection_id)
+
+    with connect() as conn:
+
+        collection = lock_collection(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+        row = conn.execute("""
+            SELECT COUNT(*) AS total
+            FROM bingo_challenges
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+
+        """, (
+            guild_id,
+            collection_id
+        )).fetchone()
+
+        required = required_challenges(
+            collection
+        )
+
+        if (
+            collection["is_published"]
+            and row["total"] <= required
+        ):
+
+            raise ValueError(
+                f"Published collections must retain "
+                f"at least {required} challenges. "
+                f"Add another challenge before deleting."
+            )
+
+        result = conn.execute("""
+            DELETE FROM bingo_challenges
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND challenge_id = %s
+
+        """, (
+            guild_id,
+            collection_id,
+            int(challenge_id)
+        ))
+
+        return result.rowcount == 1
+
+
+# ============================================================
+# GENERATE COLLECTION BOARD
+# ============================================================
+
+def generate_board(guild_id, collection_id):
+
+    with connect() as conn:
+
+        collection = lock_collection(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+        rows = conn.execute("""
+            SELECT challenge
+            FROM bingo_challenges
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+
+            ORDER BY challenge_id
+
+        """, (
+            str(guild_id),
+            str(collection_id)
+        )).fetchall()
+
+        challenges = [
+            row["challenge"]
+            for row in rows
+        ]
+
+        required = required_challenges(
+            collection
+        )
+
+        if len(challenges) < required:
+
+            raise ValueError(
+                f"This collection needs at least "
+                f"{required} challenges."
+            )
+
+        board = random.sample(
+            challenges,
+            required
+        )
+
+        completed = []
+
+        if collection["config"].get(
+            "free_space",
+            True
+        ):
+
+            board.insert(12, None)
+
+            completed.append(12)
+
+        return {
+            "board": board,
+            "completed": completed
+        }
+
