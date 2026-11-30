@@ -784,7 +784,11 @@ def init_publication_db():
 # RESERVE BINGO PUBLICATION
 # ============================================================
 
-def reserve_publication(guild_id, user_id):
+def reserve_publication(
+    guild_id,
+    user_id,
+    expected_card_id=None
+):
 
     guild_id = str(guild_id)
     user_id = str(user_id)
@@ -805,9 +809,18 @@ def reserve_publication(guild_id, user_id):
         card = format_card(row)
 
         if card is None:
-
             return {
                 "status": "no_card"
+            }
+
+        card_id = card["card_id"]
+
+        if (
+            expected_card_id is not None
+            and card_id != str(expected_card_id)
+        ):
+            return {
+                "status": "stale_card"
             }
 
         lines = count_bingo_lines(
@@ -815,13 +828,11 @@ def reserve_publication(guild_id, user_id):
         )
 
         if lines == 0:
-
             return {
                 "status": "no_bingo"
             }
 
         if lines <= card["published_lines"]:
-
             return {
                 "status": "already_published"
             }
@@ -831,15 +842,16 @@ def reserve_publication(guild_id, user_id):
             FROM bingo_publications
             WHERE guild_id = %s
             AND user_id = %s
+            AND card_id = %s
             AND status IN ('pending', 'uncertain')
             LIMIT 1
         """, (
             guild_id,
-            user_id
+            user_id,
+            card_id
         )).fetchone()
 
         if active:
-
             return {
                 "status": active[0]
             }
@@ -863,7 +875,6 @@ def reserve_publication(guild_id, user_id):
         )
 
         if not channel_id:
-
             return {
                 "status": "no_channel"
             }
@@ -872,15 +883,17 @@ def reserve_publication(guild_id, user_id):
             INSERT INTO bingo_publications (
                 guild_id,
                 user_id,
+                card_id,
                 lines,
                 status,
                 channel_id
             )
-            VALUES (%s, %s, %s, 'pending', %s)
+            VALUES (%s, %s, %s, %s, 'pending', %s)
 
             ON CONFLICT (
                 guild_id,
                 user_id,
+                card_id,
                 lines
             )
 
@@ -896,29 +909,23 @@ def reserve_publication(guild_id, user_id):
         """, (
             guild_id,
             user_id,
+            card_id,
             lines,
             str(channel_id)
         )).fetchone()
 
         if result is None:
-
             return {
                 "status": "already_reserved"
             }
 
         return {
-
             "status": "reserved",
-
             "card": card,
-
+            "card_id": card_id,
             "lines": lines,
-
             "channel_id": str(channel_id)
-
         }
-
-
 # ============================================================
 # CONFIRM SUCCESSFUL PUBLICATION
 # ============================================================
