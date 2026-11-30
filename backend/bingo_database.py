@@ -412,20 +412,22 @@ def regenerate_card(
                 "Please reload your card."
             )
 
-        # Prevent regeneration during publication.
+        # Prevent regeneration during publication
+        # of the current Bingo card.
 
         active_publication = conn.execute("""
             SELECT status
             FROM bingo_publications
             WHERE guild_id = %s
             AND user_id = %s
+            AND card_id = %s
             AND status IN ('pending', 'uncertain')
             LIMIT 1
         """, (
             guild_id,
-            user_id
+            user_id,
+            current_card["card_id"]
         )).fetchone()
-
         if active_publication:
             raise ValueError(
                 "A publication is still being processed."
