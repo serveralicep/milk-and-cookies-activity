@@ -638,9 +638,85 @@ def retrieve_publications(
     }
 
 
+
 # ============================================================
 # PERSONAL VERIFICATION HISTORY
 # ============================================================
+
+def personal_verification_response(request):
+
+    status = request["status"]
+
+    delivery_status = request.get(
+        "delivery_status",
+        "not_sent"
+    )
+
+    buttons_activated = request.get(
+        "buttons_activated",
+        False
+    )
+
+    if status == "approved":
+
+        display_status = "Approved"
+
+    elif status == "rejected":
+
+        display_status = "Rejected"
+
+    elif (
+
+        delivery_status == "delivered"
+
+        and buttons_activated
+    ):
+
+        display_status = "Awaiting approval"
+
+    elif delivery_status in (
+        "not_sent",
+        "sending"
+    ):
+
+        display_status = "Preparing request"
+
+    else:
+
+        display_status = "Awaiting administrator recovery"
+
+    return {
+
+        "request_id": request["request_id"],
+
+        "card_id": request["card_id"],
+
+        "collection_id": request["collection_id"],
+
+        "requested_lines":
+            request["requested_lines"],
+
+        "requested_count": len(
+            request["requested_lines"]
+        ),
+
+        "status": status,
+
+        "display_status": display_status,
+
+        "review_note": request.get(
+            "review_note"
+        ),
+
+        "created_at": request.get(
+            "created_at"
+        ),
+
+        "reviewed_at": request.get(
+            "reviewed_at"
+        )
+    }
+
 
 @router.get(
     "/collections/{collection_id}/verifications"
@@ -660,8 +736,14 @@ def retrieve_verifications(
 
     return {
 
-        "verifications": requests
+        "verifications": [
+
+            personal_verification_response(request)
+
+            for request in requests
+        ]
     }
+
     
 # ============================================================
 # PUBLISH PERSONAL COLLECTION CARD
