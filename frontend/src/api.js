@@ -265,15 +265,17 @@ regenerateCard(cardId) {
 
     },
 
-    publishCard() {
+    publishCard(cardId) {
 
         return apiRequest(
             "/api/bingo/publish",
             {
-                method: "POST"
+                method: "POST",
+
+                body: {
+                    card_id: cardId
+                }
             }
         );
 
     }
-
-};
