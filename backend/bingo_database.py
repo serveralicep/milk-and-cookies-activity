@@ -1013,6 +1013,7 @@ def confirm_publication(
 def fail_publication(
     guild_id,
     user_id,
+    card_id,
     lines,
     uncertain=True
 ):
@@ -1031,15 +1032,15 @@ def fail_publication(
                 updated_at = CURRENT_TIMESTAMP
             WHERE guild_id = %s
             AND user_id = %s
+            AND card_id = %s
             AND lines = %s
             AND status = 'pending'
         """, (
             status,
             str(guild_id),
             str(user_id),
+            str(card_id),
             int(lines)
         ))
 
         return result.rowcount == 1
-
-
