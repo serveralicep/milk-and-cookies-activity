@@ -451,11 +451,70 @@ async def deliver_verification_request(
         "Authorization": f"Bot {token}"
     }
 
+    
+    # Reserve this delivery exclusively.
+
+    reservation = await run_in_threadpool(
+
+        db.reserve_verification_delivery,
+
+        guild_id,
+
+        collection_id,
+
+        request_id
+    )
+
+    if reservation["status"] != "reserved":
+
+        return reservation
+
+    request = reservation["request"]
+
     send_started = False
 
     message_id = None
 
+
+    async def record_delivery_failure(
+        uncertain=False,
+        error_code="delivery_failed"
+    ):
+
+        try:
+
+            return await run_in_threadpool(
+
+                db.fail_verification_delivery,
+
+                guild_id,
+
+                collection_id,
+
+                request_id,
+
+                uncertain,
+
+                error_code
+            )
+
+        except Exception as error:
+
+            logger.error(
+
+                "[BINGO VERIFICATION RECOVERY] "
+                "request=%s error=%s",
+
+                request_id,
+
+                type(error).__name__
+            )
+
+            return False
+
+
     try:
+
 
         async with httpx.AsyncClient(
             timeout=20.0
