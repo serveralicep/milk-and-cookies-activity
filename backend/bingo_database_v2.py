@@ -3226,3 +3226,277 @@ def get_personal_rank(
             leaderboard
         )
     }
+    
+# ============================================================
+# RESERVE VERIFICATION DELIVERY
+# ============================================================
+
+def reserve_verification_delivery(
+    guild_id,
+    collection_id,
+    request_id
+):
+
+    with connect() as conn:
+
+        row = conn.execute(
+
+            """
+            UPDATE bingo_verification_requests
+
+            SET
+                delivery_status = 'sending',
+                delivery_attempted_at = CURRENT_TIMESTAMP,
+                delivery_error = NULL
+
+            WHERE guild_id = %s
+
+            AND collection_id = %s
+
+            AND request_id = %s
+
+            AND status = 'pending'
+
+            AND message_id IS NULL
+
+            AND delivery_status IN (
+                'not_sent',
+                'failed'
+            )
+
+            RETURNING *
+            """,
+
+            (
+                str(guild_id),
+                str(collection_id),
+                str(request_id)
+            )
+
+        ).fetchone()
+
+        if row:
+
+            return {
+
+                "status": "reserved",
+
+                "request":
+                    format_verification_request(row)
+            }
+
+        existing = conn.execute(
+
+            """
+            SELECT
+                status,
+                delivery_status,
+                message_id
+
+            FROM bingo_verification_requests
+
+            WHERE guild_id = %s
+
+            AND collection_id = %s
+
+            AND request_id = %s
+            """,
+
+            (
+                str(guild_id),
+                str(collection_id),
+                str(request_id)
+            )
+
+        ).fetchone()
+
+        if existing is None:
+
+            return {
+                "status": "not_found"
+            }
+
+        if existing["status"] != "pending":
+
+            return {
+                "status": "already_reviewed"
+            }
+
+        if existing["message_id"]:
+
+            return {
+
+                "status": "already_delivered",
+
+                "message_id":
+                    existing["message_id"]
+            }
+
+        return {
+
+            "status":
+                existing["delivery_status"]
+        }
+
+
+# ============================================================
+# CONFIRM VERIFICATION DELIVERY
+# ============================================================
+
+def confirm_verification_delivery(
+    guild_id,
+    collection_id,
+    request_id,
+    message_id
+):
+
+    with connect() as conn:
+
+        result = conn.execute(
+
+            """
+            UPDATE bingo_verification_requests
+
+            SET
+                message_id = %s,
+                delivery_status = 'delivered',
+                delivered_at = CURRENT_TIMESTAMP,
+                delivery_error = NULL
+
+            WHERE guild_id = %s
+
+            AND collection_id = %s
+
+            AND request_id = %s
+
+            AND delivery_status = 'sending'
+
+            AND message_id IS NULL
+            """,
+
+            (
+                str(message_id),
+                str(guild_id),
+                str(collection_id),
+                str(request_id)
+            )
+        )
+
+        return result.rowcount == 1
+
+
+# ============================================================
+# RECORD VERIFICATION DELIVERY FAILURE
+# ============================================================
+
+def fail_verification_delivery(
+    guild_id,
+    collection_id,
+    request_id,
+    uncertain=False,
+    error_code="delivery_failed"
+):
+
+    delivery_status = (
+
+        "uncertain"
+
+        if uncertain
+
+        else "failed"
+    )
+
+    error_code = str(error_code)[:200]
+
+    with connect() as conn:
+
+        result = conn.execute(
+
+            """
+            UPDATE bingo_verification_requests
+
+            SET
+                delivery_status = %s,
+                delivery_error = %s
+
+            WHERE guild_id = %s
+
+            AND collection_id = %s
+
+            AND request_id = %s
+
+            AND delivery_status = 'sending'
+
+            AND message_id IS NULL
+            """,
+
+            (
+                delivery_status,
+                error_code,
+                str(guild_id),
+                str(collection_id),
+                str(request_id)
+            )
+        )
+
+        return result.rowcount == 1
+
+
+# ============================================================
+# RETRIEVE DELIVERY RECOVERY QUEUE
+# ============================================================
+
+def get_verification_delivery_recovery(
+    guild_id,
+    collection_id,
+    limit=50
+):
+
+    limit = max(
+        1,
+        min(int(limit), 100)
+    )
+
+    with connect() as conn:
+
+        rows = conn.execute(
+
+            """
+            SELECT *
+
+            FROM bingo_verification_requests
+
+            WHERE guild_id = %s
+
+            AND collection_id = %s
+
+            AND status = 'pending'
+
+            AND delivery_status IN (
+                'failed',
+                'uncertain',
+                'sending'
+            )
+
+            ORDER BY
+                created_at ASC,
+                request_id ASC
+
+            LIMIT %s
+            """,
+
+            (
+                str(guild_id),
+                str(collection_id),
+                limit
+            )
+
+        ).fetchall()
+
+        return [
+
+            format_verification_request(row)
+
+            for row in rows
+        ]
+
