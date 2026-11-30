@@ -878,5 +878,261 @@ async def publish_card(
 
         detail=detail
     )
+    
+# ============================================================
+# VERIFICATION SERVICE
+# ============================================================
+
+from backend.bingo_verification_v2 import (
+    verification_enabled,
+    deliver_verification_request
+)
+
+
+# ============================================================
+# REQUEST PERSONAL BINGO VERIFICATION
+# ============================================================
+
+@router.post(
+    "/collections/{collection_id}/verification/request"
+)
+async def request_personal_verification(
+
+    request: CardRequest,
+
+    session=Depends(get_collection_session)
+
+):
+
+    if not verification_enabled():
+
+        raise HTTPException(
+
+            503,
+
+            "Bingo verification is currently disabled."
+        )
+
+    guild_id = session["guild_id"]
+
+    collection_id = session["collection_id"]
+
+    user_id = session["user_id"]
+
+
+    # ========================================================
+    # CREATE IMMUTABLE VERIFICATION REQUEST
+    # ========================================================
+
+    try:
+
+        result = await run_in_threadpool(
+
+            db.create_verification_request,
+
+            guild_id,
+
+            collection_id,
+
+            user_id,
+
+            str(request.card_id)
+        )
+
+    except ValueError as error:
+
+        raise HTTPException(
+
+            409,
+
+            str(error)
+        )
+
+    status = result["status"]
+
+    errors = {
+
+        "no_bingo": (
+            "Complete a Bingo before requesting "
+            "verification."
+        ),
+
+        "already_verified": (
+            "Your completed Bingos have already "
+            "been verified."
+        ),
+
+        "already_pending": (
+            "Your eligible Bingos are already "
+            "awaiting verification. Check your "
+            "verification history."
+        ),
+
+        "no_channel": (
+            "A verification channel has not "
+            "been configured."
+        )
+    }
+
+    if status != "created":
+
+        if status in errors:
+
+            raise HTTPException(
+
+                409,
+
+                errors[status]
+            )
+
+        raise HTTPException(
+
+            500,
+
+            "Unable to create verification request."
+        )
+
+    saved_request = result["request"]
+
+    request_id = str(
+        saved_request["request_id"]
+    )
+
+
+    # ========================================================
+    # DELIVER SAVED REQUEST TO PRIVATE CHANNEL
+    # ========================================================
+
+    try:
+
+        delivery = await deliver_verification_request(
+
+            guild_id,
+
+            collection_id,
+
+            request_id
+        )
+
+    except Exception:
+
+        delivery = {
+            "status": "delivery_unconfirmed"
+        }
+
+
+    # ========================================================
+    # RETURN SAVED REQUEST RESULT
+    # ========================================================
+
+    return {
+
+        "request_created": True,
+
+        "request_id": request_id,
+
+        "card_id": saved_request["card_id"],
+
+        "requested_lines":
+            saved_request["requested_lines"],
+
+        "requested_count": len(
+            saved_request["requested_lines"]
+        ),
+
+        "verification_status": "pending",
+
+        "delivery_status": delivery.get(
+            "status",
+            "delivery_unconfirmed"
+        ),
+
+        "buttons_activated": bool(
+
+            delivery.get(
+                "buttons_activated",
+                False
+            )
+        )
+    }
+
+
+# ============================================================
+# RETRIEVE INDIVIDUAL PERSONAL VERIFICATION
+# ============================================================
+
+@router.get(
+    "/collections/{collection_id}/verification/{request_id}"
+)
+async def retrieve_personal_verification(
+
+    request_id: UUID,
+
+    session=Depends(get_collection_session)
+
+):
+
+    request = await run_in_threadpool(
+
+        db.get_verification_request,
+
+        session["guild_id"],
+
+        session["collection_id"],
+
+        str(request_id)
+    )
+
+    if (
+
+        request is None
+
+        or str(request["user_id"])
+        != session["user_id"]
+    ):
+
+        raise HTTPException(
+
+            404,
+
+            "Verification request not found."
+        )
+
+    return {
+
+        "verification": {
+
+            "request_id": request["request_id"],
+
+            "card_id": request["card_id"],
+
+            "collection_id": request["collection_id"],
+
+            "board": request["board"],
+
+            "completed": request["completed"],
+
+            "requested_lines":
+                request["requested_lines"],
+
+            "status": request["status"],
+
+            "delivery_status":
+                request.get("delivery_status"),
+
+            "buttons_activated":
+                request.get("buttons_activated", False),
+
+            "review_note":
+                request.get("review_note"),
+
+            "created_at":
+                request.get("created_at"),
+
+            "reviewed_at":
+                request.get("reviewed_at")
+        }
+    }
+
 
 
