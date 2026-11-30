@@ -445,16 +445,27 @@ async def retrieve_leaderboard(
 # PUBLISH PERSONAL BINGO CARD
 # ============================================================
 
+class PublishRequest(BaseModel):
+
+    card_id: UUID
+
+
 @router.post("/publish")
 async def publish_card(
+
+    request: PublishRequest,
+
     session=Depends(get_bingo_session)
+
 ):
 
     result = await publish_bingo_card(
 
         session["guild_id"],
 
-        session["user_id"]
+        session["user_id"],
+
+        expected_card_id=request.card_id
 
     )
 
@@ -489,6 +500,11 @@ async def publish_card(
         "no_card": (
             404,
             "You do not have a Bingo card yet."
+        ),
+        "stale_card": (
+            409,
+            "Your Bingo card has changed. "
+            "Please reload your card before publishing."
         ),
 
         "no_bingo": (
