@@ -536,9 +536,27 @@ async def deliver_verification_request(
                 token
             )
 
+            
             if validation["status"] != "valid":
 
+                recorded = await record_delivery_failure(
+
+                    False,
+
+                    validation["status"]
+                )
+
+                if not recorded:
+
+                    return {
+
+                        "status": "delivery_uncertain",
+
+                        "request_id": request_id
+                    }
+
                 return validation
+
 
 
             # ================================================
