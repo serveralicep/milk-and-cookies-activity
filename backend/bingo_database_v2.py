@@ -3948,6 +3948,62 @@ def get_verification_recovery_queue(
 
             for row in rows
         ]
+        
+# ============================================================
+# PERSONAL CARD PENDING VERIFICATION LINES
+# ============================================================
+
+def get_pending_verification_lines(
+    guild_id,
+    collection_id,
+    user_id,
+    card_id
+):
+
+    with connect() as conn:
+
+        rows = conn.execute(
+
+            """
+            SELECT requested_lines
+
+            FROM bingo_verification_requests
+
+            WHERE guild_id = %s
+
+            AND collection_id = %s
+
+            AND user_id = %s
+
+            AND card_id = %s
+
+            AND status = 'pending'
+            """,
+
+            (
+                str(guild_id),
+
+                str(collection_id),
+
+                str(user_id),
+
+                str(card_id)
+            )
+
+        ).fetchall()
+
+        pending_lines = set()
+
+        for row in rows:
+
+            for line in row["requested_lines"]:
+
+                if type(line) is int and 0 <= line <= 11:
+
+                    pending_lines.add(line)
+
+        return sorted(pending_lines)
+
 
 
 
