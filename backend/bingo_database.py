@@ -789,9 +789,8 @@ def init_publication_db():
 def reserve_publication(
     guild_id,
     user_id,
-    expected_card_id=None
+    expected_card_id
 ):
-
     guild_id = str(guild_id)
     user_id = str(user_id)
 
@@ -817,10 +816,7 @@ def reserve_publication(
 
         card_id = card["card_id"]
 
-        if (
-            expected_card_id is not None
-            and card_id != str(expected_card_id)
-        ):
+        if card_id != str(expected_card_id):
             return {
                 "status": "stale_card"
             }
