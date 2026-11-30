@@ -355,5 +355,454 @@ async def validate_verification_channel(
             "Verification"
         )
     }
+    
+# ============================================================
+# DELIVER VERIFICATION REQUEST
+# ============================================================
+
+async def deliver_verification_request(
+    guild_id,
+    collection_id,
+    request_id
+):
+
+    if not verification_enabled():
+
+        return {
+            "status": "verification_disabled"
+        }
+
+    token = os.environ.get("DISCORD_TOKEN")
+
+    if not token:
+
+        return {
+            "status": "not_configured"
+        }
+
+    guild_id = str(guild_id)
+
+    collection_id = str(collection_id)
+
+    request_id = str(request_id)
+
+    request = await run_in_threadpool(
+
+        db.get_verification_request,
+
+        guild_id,
+
+        collection_id,
+
+        request_id
+    )
+
+    if request is None:
+
+        return {
+            "status": "not_found"
+        }
+
+    if request["status"] != "pending":
+
+        return {
+            "status": "already_reviewed"
+        }
+
+    if request.get("message_id"):
+
+        return {
+
+            "status": "already_delivered",
+
+            "message_id": request["message_id"]
+        }
+
+    collection = await run_in_threadpool(
+
+        db.get_collection,
+
+        guild_id,
+
+        collection_id,
+
+        False
+    )
+
+    if collection is None:
+
+        return {
+            "status": "not_found"
+        }
+
+    channel_id = request.get("channel_id")
+
+    if not channel_id:
+
+        return {
+            "status": "no_channel"
+        }
+
+    user_id = str(request["user_id"])
+
+    collection_name = collection["name"]
+
+    headers = {
+        "Authorization": f"Bot {token}"
+    }
+
+    send_started = False
+
+    message_id = None
+
+    try:
+
+        async with httpx.AsyncClient(
+            timeout=20.0
+        ) as client:
+
+
+            # ================================================
+            # VALIDATE PRIVATE CHANNEL
+            # ================================================
+
+            validation = await validate_verification_channel(
+
+                client,
+
+                guild_id,
+
+                channel_id,
+
+                token
+            )
+
+            if validation["status"] != "valid":
+
+                return validation
+
+
+            # ================================================
+            # RETRIEVE MEMBER PROFILE
+            # ================================================
+
+            profiles = await get_member_profiles(
+
+                guild_id,
+
+                [user_id]
+            )
+
+            username = (
+
+                profiles.get(
+                    user_id,
+                    {}
+                ).get("display_name")
+
+                or "Bingo Player"
+            )
+
+
+            # ================================================
+            # PREPARE SAVED CARD SNAPSHOT
+            # ================================================
+
+            completed = request["completed"]
+
+            requested_lines = request["requested_lines"]
+
+            detected_count = db.count_bingo_lines(
+                completed
+            )
+
+            card = {
+
+                "board": request["board"],
+
+                "completed": completed,
+
+                "lines": detected_count
+            }
+
+            image = await run_in_threadpool(
+
+                render_bingo_card,
+
+                card,
+
+                username,
+
+                collection_name,
+
+                0
+            )
+
+
+            # ================================================
+            # CREATE VERIFICATION EMBED
+            # ================================================
+
+            embed = {
+
+                "title": (
+                    f"♡ {collection_name} Verification ♡"
+                ),
+
+                "description": (
+
+                    f"{BINGO_DECORATION}\n\n"
+
+                    f"<@{user_id}> has requested "
+                    f"Bingo verification.\n\n"
+
+                    "Review the saved card before "
+                    "approving or rejecting."
+                ),
+
+                "color": BINGO_COLOR,
+
+                "fields": [
+
+                    {
+
+                        "name": "Requested Bingos",
+
+                        "value": str(
+                            len(requested_lines)
+                        ),
+
+                        "inline": True
+                    },
+
+                    {
+
+                        "name": "Status",
+
+                        "value": "Awaiting approval",
+
+                        "inline": True
+                    },
+
+                    {
+
+                        "name": "Lines requested",
+
+                        "value": format_requested_lines(
+                            requested_lines
+                        ),
+
+                        "inline": False
+                    }
+                ],
+
+                "image": {
+
+                    "url":
+                        "attachment://verification-card.png"
+                },
+
+                "footer": {
+
+                    "text": (
+
+                        "Milk and Cookies • "
+
+                        f"Verification {request_id}"
+                    )
+                }
+            }
+
+            payload = {
+
+                "embeds": [embed],
+
+                "allowed_mentions": {
+                    "parse": []
+                },
+
+                "components": verification_components(
+
+                    request_id,
+
+                    disabled=True
+                ),
+
+                "attachments": [
+
+                    {
+
+                        "id": 0,
+
+                        "filename":
+                            "verification-card.png"
+                    }
+                ]
+            }
+
+
+            # ================================================
+            # SEND VERIFICATION MESSAGE
+            # ================================================
+
+            send_started = True
+
+            response = await client.post(
+
+                f"{DISCORD_API}/channels/"
+                f"{channel_id}/messages",
+
+                headers=headers,
+
+                data={
+
+                    "payload_json":
+                        json.dumps(payload)
+                },
+
+                files={
+
+                    "files[0]": (
+
+                        "verification-card.png",
+
+                        image.getvalue(),
+
+                        "image/png"
+                    )
+                }
+            )
+
+            if response.status_code in (
+
+                400,
+
+                401,
+
+                403,
+
+                404,
+
+                413,
+
+                429
+            ):
+
+                return {
+
+                    "status": "delivery_failed",
+
+                    "discord_status":
+                        response.status_code,
+
+                    "request_id": request_id
+                }
+
+            response.raise_for_status()
+
+            message_id = str(
+                response.json()["id"]
+            )
+
+
+        # ====================================================
+        # SAVE DISCORD MESSAGE REFERENCE
+        # ====================================================
+
+        attached = await run_in_threadpool(
+
+            db.attach_verification_message,
+
+            guild_id,
+
+            collection_id,
+
+            request_id,
+
+            message_id
+        )
+
+        if not attached:
+
+            logger.error(
+
+                "[BINGO VERIFICATION RECOVERY] "
+                "request=%s channel=%s message=%s",
+
+                request_id,
+
+                channel_id,
+
+                message_id
+            )
+
+            return {
+
+                "status": "delivery_uncertain",
+
+                "request_id": request_id
+            }
+
+        return {
+
+            "status": "delivered",
+
+            "request_id": request_id,
+
+            "message_id": message_id,
+
+            "message_url": (
+
+                f"https://discord.com/channels/"
+
+                f"{guild_id}/{channel_id}/{message_id}"
+            )
+        }
+
+
+    # ========================================================
+    # HANDLE DELIVERY ERRORS
+    # ========================================================
+
+    except Exception as error:
+
+        logger.error(
+
+            "[BINGO VERIFICATION ERROR] "
+            "request=%s error=%s",
+
+            request_id,
+
+            type(error).__name__
+        )
+
+        if message_id:
+
+            logger.error(
+
+                "[BINGO VERIFICATION RECOVERY] "
+                "request=%s channel=%s message=%s",
+
+                request_id,
+
+                channel_id,
+
+                message_id
+            )
+
+        return {
+
+            "status": (
+
+                "delivery_uncertain"
+
+                if send_started
+
+                else "delivery_failed"
+            ),
+
+            "request_id": request_id
+        }
+
 
 
