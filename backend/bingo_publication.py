@@ -27,7 +27,7 @@ BINGO_DECORATION = "୨୧ ─────── ♡ ─────── ୨�
 async def publish_bingo_card(
     guild_id,
     user_id,
-    expected_card_id=None
+    expected_card_id
 ):
 
     if os.environ.get(
