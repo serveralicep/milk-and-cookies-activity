@@ -3499,4 +3499,51 @@ def get_verification_delivery_recovery(
 
             for row in rows
         ]
+        
+# ============================================================
+# FIND VERIFICATION REQUEST BY DISCORD MESSAGE
+# ============================================================
+
+def find_verification_by_message(
+    guild_id,
+    request_id,
+    channel_id,
+    message_id
+):
+
+    with connect() as conn:
+
+        row = conn.execute(
+
+            """
+            SELECT *
+
+            FROM bingo_verification_requests
+
+            WHERE guild_id = %s
+
+            AND request_id = %s
+
+            AND channel_id = %s
+
+            AND message_id = %s
+
+            AND delivery_status = 'delivered'
+            """,
+
+            (
+
+                str(guild_id),
+
+                str(request_id),
+
+                str(channel_id),
+
+                str(message_id)
+            )
+
+        ).fetchone()
+
+        return format_verification_request(row) if row else None
+
 
