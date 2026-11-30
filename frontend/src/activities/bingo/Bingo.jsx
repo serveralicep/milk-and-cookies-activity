@@ -245,9 +245,16 @@ async function regenerateCard() {
     
 async function publishCard() {
 
+    const currentCard = latestCard.current;
+
     if (
-        !card?.can_publish ||
-        requestLock.current
+        !currentCard?.card_id ||
+        !currentCard.can_publish ||
+        requestLock.current ||
+        queueRunning.current ||
+        queueRecovering.current ||
+        saveQueue.current.length > 0 ||
+        loadFailed
     ) {
         return;
     }
@@ -261,13 +268,41 @@ async function publishCard() {
 
     try {
 
-        const result = await bingoAPI.publishCard();
+        const result = await bingoAPI.publishCard(
+            currentCard.card_id
+        );
+
+        if (
+            !result?.published ||
+            !result?.card?.card_id
+        ) {
+
+            throw new Error(
+                "Unable to verify publication."
+            );
+
+        }
 
         synchronizeCard(result.card);
 
-        setPublication({
-            messageUrl: result.message_url
-        });
+        setLoadFailed(false);
+
+        if (
+            result.card.card_id === currentCard.card_id
+        ) {
+
+            setPublication({
+                messageUrl: result.message_url
+            });
+
+        } else {
+
+            setError(
+                "Your previous card was published. " +
+                "Your active card has changed."
+            );
+
+        }
 
     } catch (error) {
 
@@ -279,11 +314,15 @@ async function publishCard() {
 
             synchronizeCard(result.card);
 
+            setLoadFailed(false);
+
         } catch {
+
+            setLoadFailed(true);
 
             setError(
                 "Unable to verify publication status. " +
-                "Please refresh your card."
+                "Please reload your card."
             );
 
         }
