@@ -933,17 +933,21 @@ def reserve_publication(
 def confirm_publication(
     guild_id,
     user_id,
+    card_id,
     lines,
     message_id
 ):
 
     guild_id = str(guild_id)
     user_id = str(user_id)
+    card_id = str(card_id)
 
     with connect() as conn:
 
-        conn.execute("""
-            SELECT user_id
+        # Lock the player's active card.
+
+        row = conn.execute("""
+            SELECT card_id
             FROM bingo_cards
             WHERE guild_id = %s
             AND user_id = %s
@@ -953,6 +957,14 @@ def confirm_publication(
             user_id
         )).fetchone()
 
+        if row is None:
+            return False
+
+        if str(row[0]) != card_id:
+            return False
+
+        # Confirm the specific publication.
+
         result = conn.execute("""
             UPDATE bingo_publications
             SET status = 'published',
@@ -960,18 +972,21 @@ def confirm_publication(
                 updated_at = CURRENT_TIMESTAMP
             WHERE guild_id = %s
             AND user_id = %s
+            AND card_id = %s
             AND lines = %s
             AND status IN ('pending', 'uncertain')
         """, (
             str(message_id),
             guild_id,
             user_id,
+            card_id,
             int(lines)
         ))
 
         if result.rowcount != 1:
-
             return False
+
+        # Update only the matching Bingo card.
 
         conn.execute("""
             UPDATE bingo_cards
@@ -981,14 +996,15 @@ def confirm_publication(
                 updated_at = CURRENT_TIMESTAMP
             WHERE guild_id = %s
             AND user_id = %s
+            AND card_id = %s
         """, (
             int(lines),
             guild_id,
-            user_id
+            user_id,
+            card_id
         ))
 
         return True
-
 
 # ============================================================
 # RECORD PUBLICATION FAILURE
