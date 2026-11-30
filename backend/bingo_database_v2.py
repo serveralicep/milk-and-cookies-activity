@@ -716,4 +716,631 @@ def generate_board(guild_id, collection_id):
             "board": board,
             "completed": completed
         }
+        
+# ============================================================
+# BINGO LINE DEFINITIONS
+# ============================================================
+
+BINGO_LINES = [
+    [0, 1, 2, 3, 4],
+    [5, 6, 7, 8, 9],
+    [10, 11, 12, 13, 14],
+    [15, 16, 17, 18, 19],
+    [20, 21, 22, 23, 24],
+
+    [0, 5, 10, 15, 20],
+    [1, 6, 11, 16, 21],
+    [2, 7, 12, 17, 22],
+    [3, 8, 13, 18, 23],
+    [4, 9, 14, 19, 24],
+
+    [0, 6, 12, 18, 24],
+    [4, 8, 12, 16, 20]
+]
+
+
+def get_bingo_lines(completed):
+
+    completed = set(completed)
+
+    return [
+        index
+        for index, line in enumerate(BINGO_LINES)
+        if all(
+            square in completed
+            for square in line
+        )
+    ]
+
+
+def count_bingo_lines(completed):
+
+    return len(
+        get_bingo_lines(completed)
+    )
+
+
+# ============================================================
+# FORMAT PERSONAL CARD
+# ============================================================
+
+def format_card(row):
+
+    if row is None:
+        return None
+
+    completed = sorted(
+        set(row["completed"])
+    )
+
+    detected = get_bingo_lines(
+        completed
+    )
+
+    return {
+        "card_id": str(row["card_id"]),
+
+        "collection_id": str(
+            row["collection_id"]
+        ),
+
+        "board": row["board"],
+
+        "completed": completed,
+
+        "published_lines": row["published_lines"],
+
+        "detected_lines": detected,
+
+        "lines": len(detected),
+
+        "blackout": len(completed) == 25
+    }
+
+
+# ============================================================
+# GET VERIFIED LINES FOR A CARD
+# ============================================================
+
+def attach_verified_lines(
+    conn,
+    guild_id,
+    collection_id,
+    user_id,
+    card
+):
+
+    if card is None:
+        return None
+
+    rows = conn.execute("""
+        SELECT line_index
+        FROM bingo_verified_lines
+
+        WHERE guild_id = %s
+        AND collection_id = %s
+        AND user_id = %s
+        AND card_id = %s
+
+        ORDER BY line_index
+
+    """, (
+        str(guild_id),
+        str(collection_id),
+        str(user_id),
+        card["card_id"]
+    )).fetchall()
+
+    verified = [
+        row["line_index"]
+        for row in rows
+    ]
+
+    card["verified_lines"] = verified
+
+    card["verified_count"] = len(verified)
+
+    return card
+
+
+# ============================================================
+# REQUIRE PUBLISHED COLLECTION
+# ============================================================
+
+def require_published_collection(
+    conn,
+    guild_id,
+    collection_id
+):
+
+    collection = lock_collection(
+        conn,
+        guild_id,
+        collection_id
+    )
+
+    if not collection["is_published"]:
+
+        raise ValueError(
+            "This Bingo collection is not available."
+        )
+
+    return collection
+
+
+# ============================================================
+# GENERATE BOARD INSIDE TRANSACTION
+# ============================================================
+
+def build_personal_board(
+    conn,
+    guild_id,
+    collection
+):
+
+    rows = conn.execute("""
+        SELECT challenge
+        FROM bingo_challenges
+
+        WHERE guild_id = %s
+        AND collection_id = %s
+
+        ORDER BY challenge_id
+
+    """, (
+        str(guild_id),
+        collection["collection_id"]
+    )).fetchall()
+
+    challenges = [
+        row["challenge"]
+        for row in rows
+    ]
+
+    required = required_challenges(
+        collection
+    )
+
+    if len(challenges) < required:
+
+        raise ValueError(
+            f"This collection needs at least "
+            f"{required} challenges."
+        )
+
+    board = random.sample(
+        challenges,
+        required
+    )
+
+    completed = []
+
+    if collection["config"].get(
+        "free_space",
+        True
+    ):
+
+        board.insert(12, None)
+
+        completed.append(12)
+
+    return board, completed
+
+
+# ============================================================
+# GET PERSONAL CARD
+# ============================================================
+
+def get_card(
+    guild_id,
+    collection_id,
+    user_id
+):
+
+    with connect() as conn:
+
+        row = conn.execute("""
+            SELECT b.*
+            FROM bingo_cards b
+
+            JOIN bingo_collections c
+            ON c.guild_id = b.guild_id
+            AND c.collection_id = b.collection_id
+
+            WHERE b.guild_id = %s
+            AND b.collection_id = %s
+            AND b.user_id = %s
+            AND c.is_published = TRUE
+
+        """, (
+            str(guild_id),
+            str(collection_id),
+            str(user_id)
+        )).fetchone()
+
+        return attach_verified_lines(
+            conn,
+            guild_id,
+            collection_id,
+            user_id,
+            format_card(row)
+        )
+
+
+# ============================================================
+# CREATE PERSONAL CARD
+# ============================================================
+
+def create_card(
+    guild_id,
+    collection_id,
+    user_id
+):
+
+    guild_id = str(guild_id)
+    collection_id = str(collection_id)
+    user_id = str(user_id)
+
+    with connect() as conn:
+
+        collection = require_published_collection(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+        existing = conn.execute("""
+            SELECT *
+            FROM bingo_cards
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND user_id = %s
+
+        """, (
+            guild_id,
+            collection_id,
+            user_id
+        )).fetchone()
+
+        if existing:
+
+            return attach_verified_lines(
+                conn,
+                guild_id,
+                collection_id,
+                user_id,
+                format_card(existing)
+            )
+
+        board, completed = build_personal_board(
+            conn,
+            guild_id,
+            collection
+        )
+
+        row = conn.execute("""
+            INSERT INTO bingo_cards (
+
+                guild_id,
+                collection_id,
+                user_id,
+                card_id,
+                board,
+                completed,
+                published_lines
+
+            )
+
+            VALUES (
+                %s, %s, %s, %s,
+                %s, %s, 0
+            )
+
+            RETURNING *
+
+        """, (
+            guild_id,
+            collection_id,
+            user_id,
+            str(uuid.uuid4()),
+            Jsonb(board),
+            Jsonb(completed)
+        )).fetchone()
+
+        return attach_verified_lines(
+            conn,
+            guild_id,
+            collection_id,
+            user_id,
+            format_card(row)
+        )
+
+
+# ============================================================
+# LOCK ACTIVE PERSONAL CARD
+# ============================================================
+
+def lock_personal_card(
+    conn,
+    guild_id,
+    collection_id,
+    user_id,
+    expected_card_id
+):
+
+    row = conn.execute("""
+        SELECT *
+        FROM bingo_cards
+
+        WHERE guild_id = %s
+        AND collection_id = %s
+        AND user_id = %s
+
+        FOR UPDATE
+
+    """, (
+        str(guild_id),
+        str(collection_id),
+        str(user_id)
+    )).fetchone()
+
+    if row is None:
+
+        raise ValueError(
+            "You do not have a Bingo card yet."
+        )
+
+    if str(row["card_id"]) != str(
+        expected_card_id
+    ):
+
+        raise ValueError(
+            "Your Bingo card has changed. "
+            "Please reload your card."
+        )
+
+    return row
+
+
+# ============================================================
+# SAVE SQUARE COMPLETION
+# ============================================================
+
+def set_square_completion(
+    guild_id,
+    collection_id,
+    user_id,
+    square,
+    is_completed,
+    expected_card_id
+):
+
+    if type(square) is not int or not 0 <= square <= 24:
+
+        raise ValueError(
+            "Invalid Bingo square."
+        )
+
+    if type(is_completed) is not bool:
+
+        raise ValueError(
+            "Invalid completion state."
+        )
+
+    with connect() as conn:
+
+        require_published_collection(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+        row = lock_personal_card(
+            conn,
+            guild_id,
+            collection_id,
+            user_id,
+            expected_card_id
+        )
+
+        card = format_card(row)
+
+        # Free spaces cannot be unchecked.
+
+        if card["board"][square] is None:
+
+            return attach_verified_lines(
+                conn,
+                guild_id,
+                collection_id,
+                user_id,
+                card
+            )
+
+        completed = set(
+            card["completed"]
+        )
+
+        if is_completed:
+
+            completed.add(square)
+
+        else:
+
+            completed.discard(square)
+
+        row = conn.execute("""
+            UPDATE bingo_cards
+
+            SET completed = %s,
+                updated_at = CURRENT_TIMESTAMP
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND user_id = %s
+            AND card_id = %s
+
+            RETURNING *
+
+        """, (
+            Jsonb(sorted(completed)),
+            str(guild_id),
+            str(collection_id),
+            str(user_id),
+            str(expected_card_id)
+        )).fetchone()
+
+        return attach_verified_lines(
+            conn,
+            guild_id,
+            collection_id,
+            user_id,
+            format_card(row)
+        )
+
+
+# ============================================================
+# REGENERATE PERSONAL CARD
+# ============================================================
+
+def regenerate_card(
+    guild_id,
+    collection_id,
+    user_id,
+    expected_card_id
+):
+
+    guild_id = str(guild_id)
+    collection_id = str(collection_id)
+    user_id = str(user_id)
+
+    with connect() as conn:
+
+        collection = require_published_collection(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+        current = lock_personal_card(
+            conn,
+            guild_id,
+            collection_id,
+            user_id,
+            expected_card_id
+        )
+
+        active_publication = conn.execute("""
+            SELECT publication_id
+            FROM bingo_publications
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND user_id = %s
+            AND card_id = %s
+
+            AND status IN (
+                'pending',
+                'uncertain'
+            )
+
+            LIMIT 1
+
+        """, (
+            guild_id,
+            collection_id,
+            user_id,
+            str(current["card_id"])
+        )).fetchone()
+
+        if active_publication:
+
+            raise ValueError(
+                "A card publication is still "
+                "being processed."
+            )
+
+        board, completed = build_personal_board(
+            conn,
+            guild_id,
+            collection
+        )
+
+        # Preserve the previous card.
+
+        conn.execute("""
+            INSERT INTO bingo_card_history (
+
+                card_id,
+                guild_id,
+                collection_id,
+                user_id,
+                board,
+                completed,
+                published_lines,
+                created_at
+
+            )
+
+            SELECT
+
+                card_id,
+                guild_id,
+                collection_id,
+                user_id,
+                board,
+                completed,
+                published_lines,
+                created_at
+
+            FROM bingo_cards
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND user_id = %s
+            AND card_id = %s
+
+        """, (
+            guild_id,
+            collection_id,
+            user_id,
+            str(current["card_id"])
+        ))
+
+        # Generate a new independent card.
+
+        row = conn.execute("""
+            UPDATE bingo_cards
+
+            SET card_id = %s,
+                board = %s,
+                completed = %s,
+                published_lines = 0,
+                created_at = CURRENT_TIMESTAMP,
+                updated_at = CURRENT_TIMESTAMP
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND user_id = %s
+
+            RETURNING *
+
+        """, (
+            str(uuid.uuid4()),
+            Jsonb(board),
+            Jsonb(completed),
+            guild_id,
+            collection_id,
+            user_id
+        )).fetchone()
+
+        return attach_verified_lines(
+            conn,
+            guild_id,
+            collection_id,
+            user_id,
+            format_card(row)
+        )
+
 
