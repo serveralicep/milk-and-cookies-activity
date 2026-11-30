@@ -908,6 +908,232 @@ async def deliver_verification_request(
 
             "request_id": request_id
         }
+        
+# ============================================================
+# ACTIVATE CONFIRMED VERIFICATION BUTTONS
+# ============================================================
+
+async def activate_verification_buttons(
+    guild_id,
+    collection_id,
+    request_id
+):
+
+    if not verification_enabled():
+
+        return False
+
+    token = os.environ.get("DISCORD_TOKEN")
+
+    if not token:
+
+        return False
+
+    try:
+
+        request = await run_in_threadpool(
+
+            db.get_verification_request,
+
+            guild_id,
+
+            collection_id,
+
+            request_id
+        )
+
+        if request is None:
+
+            return False
+
+        if (
+
+            request["status"] != "pending"
+
+            or request.get("delivery_status")
+            != "delivered"
+
+            or not request.get("message_id")
+
+            or not request.get("channel_id")
+        ):
+
+            return False
+
+        channel_id = str(
+            request["channel_id"]
+        )
+
+        message_id = str(
+            request["message_id"]
+        )
+
+        headers = {
+
+            "Authorization": f"Bot {token}"
+        }
+
+        async with httpx.AsyncClient(
+            timeout=20.0
+        ) as client:
+
+            # Recheck channel privacy before activation.
+
+            validation = await validate_verification_channel(
+
+                client,
+
+                guild_id,
+
+                channel_id,
+
+                token
+            )
+
+            if validation["status"] != "valid":
+
+                return False
+
+            # Retrieve the existing Discord message.
+
+            message_url = (
+
+                f"{DISCORD_API}/channels/"
+
+                f"{channel_id}/messages/{message_id}"
+            )
+
+            response = await client.get(
+
+                message_url,
+
+                headers=headers
+            )
+
+            response.raise_for_status()
+
+            message = response.json()
+
+            expected_ids = {
+
+                f"bingo_verify:approve:{request_id}",
+
+                f"bingo_verify:reject:{request_id}"
+            }
+
+            buttons = [
+
+                component
+
+                for row in message.get("components", [])
+
+                for component in row.get("components", [])
+
+                if component.get("type") == 2
+            ]
+
+            actual_ids = {
+
+                button.get("custom_id")
+
+                for button in buttons
+            }
+
+            if actual_ids != expected_ids:
+
+                return False
+
+            # Do not reactivate a previously reviewed message.
+
+            if any(
+
+                button.get("label") in (
+                    "Approved",
+                    "Rejected"
+                )
+
+                for button in buttons
+            ):
+
+                return False
+
+            # Already activated: no additional edit needed.
+
+            if all(
+
+                not button.get("disabled", False)
+
+                for button in buttons
+            ):
+
+                return True
+
+            # Recheck database status before editing.
+
+            latest = await run_in_threadpool(
+
+                db.get_verification_request,
+
+                guild_id,
+
+                collection_id,
+
+                request_id
+            )
+
+            if (
+
+                latest is None
+
+                or latest["status"] != "pending"
+
+                or latest.get("delivery_status")
+                != "delivered"
+
+                or str(latest.get("message_id"))
+                != message_id
+
+                or str(latest.get("channel_id"))
+                != channel_id
+            ):
+
+                return False
+
+            response = await client.patch(
+
+                message_url,
+
+                headers=headers,
+
+                json={
+
+                    "components": verification_components(
+
+                        request_id,
+
+                        disabled=False
+                    )
+                }
+            )
+
+            response.raise_for_status()
+
+            return True
+
+    except Exception as error:
+
+        logger.warning(
+
+            "[BINGO VERIFICATION ACTIVATION] "
+            "request=%s error=%s",
+
+            request_id,
+
+            type(error).__name__
+        )
+
+        return False
+
 
 
 
