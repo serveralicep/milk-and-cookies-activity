@@ -98,6 +98,9 @@ function synchronizeCard(savedCard) {
         setLoading(true);
         setError("");
         setLoadFailed(false);
+        setShowPublishConfirm(false);
+        setShowRegenerateConfirm(false);
+        setPublication(null);
 
         try {
 
@@ -945,6 +948,8 @@ function toggleSquare(index) {
 
                 
 {card?.can_publish &&
+    !loading &&
+    !loadFailed &&
     !showPublishConfirm &&
     !showRegenerateConfirm && (
 
@@ -985,7 +990,11 @@ function toggleSquare(index) {
 
 )}
 
-{card?.can_publish && showPublishConfirm && (
+{card?.can_publish &&
+    !loading &&
+    !loadFailed &&
+    showPublishConfirm &&
+    !showRegenerateConfirm && (
 
     <div className="bingo-publication">
 
