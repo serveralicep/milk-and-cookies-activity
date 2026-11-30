@@ -1342,5 +1342,467 @@ def regenerate_card(
             user_id,
             format_card(row)
         )
+        
+# ============================================================
+# UPDATE COLLECTION DETAILS
+# ============================================================
+
+def update_collection_details(
+    guild_id,
+    collection_id,
+    name,
+    description=""
+):
+
+    name = name.strip()
+    description = description.strip()
+
+    if not 1 <= len(name) <= 60:
+
+        raise ValueError(
+            "Collection names must contain "
+            "between 1 and 60 characters."
+        )
+
+    if len(description) > 500:
+
+        raise ValueError(
+            "Descriptions cannot exceed "
+            "500 characters."
+        )
+
+    with connect() as conn:
+
+        lock_collection(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+        row = conn.execute("""
+            UPDATE bingo_collections
+
+            SET name = %s,
+                description = %s,
+                updated_at = CURRENT_TIMESTAMP
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+
+            RETURNING *
+
+        """, (
+            name,
+            description,
+            str(guild_id),
+            str(collection_id)
+        )).fetchone()
+
+        return format_collection(row)
+
+
+# ============================================================
+# COUNT COLLECTION CHALLENGES
+# ============================================================
+
+def count_collection_challenges(
+    conn,
+    guild_id,
+    collection_id
+):
+
+    row = conn.execute("""
+        SELECT COUNT(*) AS total
+        FROM bingo_challenges
+
+        WHERE guild_id = %s
+        AND collection_id = %s
+
+    """, (
+        str(guild_id),
+        str(collection_id)
+    )).fetchone()
+
+    return row["total"]
+
+
+# ============================================================
+# VALIDATE COLLECTION SETTINGS
+# ============================================================
+
+def validate_collection_settings(changes):
+
+    allowed = {
+        "free_space",
+        "board_size",
+        "theme",
+        "completion_symbol",
+        "publication_enabled",
+        "verification_required",
+        "publication_channel_id",
+        "verification_channel_id"
+    }
+
+    if set(changes) - allowed:
+
+        raise ValueError(
+            "Unsupported collection setting."
+        )
+
+    changes = dict(changes)
+
+    for key in (
+        "free_space",
+        "publication_enabled",
+        "verification_required"
+    ):
+
+        if key in changes:
+
+            if type(changes[key]) is not bool:
+
+                raise ValueError(
+                    f"Invalid value for {key}."
+                )
+
+    if changes.get(
+        "verification_required",
+        True
+    ) is not True:
+
+        raise ValueError(
+            "Bingo verification must remain enabled."
+        )
+
+    if "board_size" in changes:
+
+        if (
+            type(changes["board_size"]) is not int
+            or changes["board_size"] != 5
+        ):
+
+            raise ValueError(
+                "Only 5 x 5 boards are "
+                "currently supported."
+            )
+
+    for key in (
+        "publication_channel_id",
+        "verification_channel_id"
+    ):
+
+        if key not in changes:
+            continue
+
+        value = changes[key]
+
+        if value is None:
+            continue
+
+        value = str(value)
+
+        if (
+            not value.isascii()
+            or not value.isdigit()
+            or not 17 <= len(value) <= 20
+        ):
+
+            raise ValueError(
+                "Invalid Discord channel ID."
+            )
+
+        changes[key] = value
+
+    if "theme" in changes:
+
+        theme = changes["theme"]
+
+        if (
+            not isinstance(theme, str)
+            or not 1 <= len(theme.strip()) <= 60
+        ):
+
+            raise ValueError(
+                "Invalid collection theme."
+            )
+
+        changes["theme"] = theme.strip()
+
+    if "completion_symbol" in changes:
+
+        symbol = changes["completion_symbol"]
+
+        if (
+            not isinstance(symbol, str)
+            or not 1 <= len(symbol.strip()) <= 16
+        ):
+
+            raise ValueError(
+                "Invalid completion symbol."
+            )
+
+        changes["completion_symbol"] = symbol.strip()
+
+    return changes
+
+
+# ============================================================
+# UPDATE COLLECTION SETTINGS
+# ============================================================
+
+def update_collection_settings(
+    guild_id,
+    collection_id,
+    changes
+):
+
+    changes = validate_collection_settings(
+        changes
+    )
+
+    with connect() as conn:
+
+        collection = lock_collection(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+        config = {
+            **collection["config"],
+            **changes
+        }
+
+        proposed = {
+            **collection,
+            "config": config
+        }
+
+        required = required_challenges(
+            proposed
+        )
+
+        total = count_collection_challenges(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+        if (
+            collection["is_published"]
+            and total < required
+        ):
+
+            raise ValueError(
+                f"Add at least {required} "
+                f"challenges before changing "
+                f"these settings."
+            )
+
+        row = conn.execute("""
+            UPDATE bingo_collections
+
+            SET config = %s,
+                updated_at = CURRENT_TIMESTAMP
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+
+            RETURNING *
+
+        """, (
+            Jsonb(config),
+            str(guild_id),
+            str(collection_id)
+        )).fetchone()
+
+        return format_collection(row)
+
+
+# ============================================================
+# PUBLISH OR UNPUBLISH COLLECTION
+# ============================================================
+
+def set_collection_published(
+    guild_id,
+    collection_id,
+    is_published
+):
+
+    if type(is_published) is not bool:
+
+        raise ValueError(
+            "Invalid publication state."
+        )
+
+    with connect() as conn:
+
+        collection = lock_collection(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+        if is_published:
+
+            required = required_challenges(
+                collection
+            )
+
+            total = count_collection_challenges(
+                conn,
+                guild_id,
+                collection_id
+            )
+
+            if total < required:
+
+                raise ValueError(
+                    f"This collection needs at "
+                    f"least {required} challenges "
+                    f"before it can be published."
+                )
+
+        row = conn.execute("""
+            UPDATE bingo_collections
+
+            SET is_published = %s,
+                updated_at = CURRENT_TIMESTAMP
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+
+            RETURNING *
+
+        """, (
+            is_published,
+            str(guild_id),
+            str(collection_id)
+        )).fetchone()
+
+        return format_collection(row)
+
+
+# ============================================================
+# CONTROL HUB VISIBILITY
+# ============================================================
+
+def set_collection_hub_visibility(
+    guild_id,
+    collection_id,
+    show_on_hub
+):
+
+    if type(show_on_hub) is not bool:
+
+        raise ValueError(
+            "Invalid hub visibility state."
+        )
+
+    with connect() as conn:
+
+        lock_collection(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+        row = conn.execute("""
+            UPDATE bingo_collections
+
+            SET show_on_hub = %s,
+                updated_at = CURRENT_TIMESTAMP
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+
+            RETURNING *
+
+        """, (
+            show_on_hub,
+            str(guild_id),
+            str(collection_id)
+        )).fetchone()
+
+        return format_collection(row)
+
+
+# ============================================================
+# GET COLLECTIONS FOR PERMANENT HUB
+# ============================================================
+
+def get_hub_collections(guild_id):
+
+    with connect() as conn:
+
+        rows = conn.execute("""
+            SELECT *
+            FROM bingo_collections
+
+            WHERE guild_id = %s
+            AND is_published = TRUE
+            AND show_on_hub = TRUE
+
+            ORDER BY
+                display_order,
+                created_at,
+                collection_id
+
+        """, (
+            str(guild_id),
+        )).fetchall()
+
+        return [
+            format_collection(row)
+            for row in rows
+        ]
+
+
+# ============================================================
+# UPDATE COLLECTION DISPLAY ORDER
+# ============================================================
+
+def set_collection_display_order(
+    guild_id,
+    collection_id,
+    display_order
+):
+
+    if (
+        type(display_order) is not int
+        or not 0 <= display_order <= 10000
+    ):
+
+        raise ValueError(
+            "Invalid collection display order."
+        )
+
+    with connect() as conn:
+
+        lock_collection(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+        row = conn.execute("""
+            UPDATE bingo_collections
+
+            SET display_order = %s,
+                updated_at = CURRENT_TIMESTAMP
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+
+            RETURNING *
+
+        """, (
+            display_order,
+            str(guild_id),
+            str(collection_id)
+        )).fetchone()
+
+        return format_collection(row)
+
 
 
