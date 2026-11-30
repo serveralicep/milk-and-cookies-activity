@@ -1,10 +1,9 @@
-
 :root {
 
     font-family: Georgia, "Times New Roman", serif;
 
-    color: #62454f;
-    background: #faf5ef;
+    color: #4D4B4E;
+    background: #F7F5F0;
 
     font-synthesis: none;
     text-rendering: optimizeLegibility;
@@ -12,13 +11,21 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
 
-    --color-background: #faf5ef;
-    --color-surface: #fffdf9;
-    --color-text: #62454f;
-    --color-muted: #98747f;
-    --color-accent: #e8c5d0;
-    --color-border: #c9a0ad;
-    --color-heart: #a76d83;
+    /* ========================================================
+       IVORY LACE THEME
+       ======================================================== */
+
+    --color-background: #F7F5F0;
+    --color-surface: #FFFEFC;
+    --color-text: #4D4B4E;
+    --color-muted: #777477;
+    --color-accent: #E8E6E3;
+    --color-border: #C9C7C5;
+    --color-heart: #777477;
+    --color-lace: #BDBABC;
+    --color-completed: #DCD9D7;
+    --color-white: #FFFFFF;
+
 }
 
 * {
@@ -28,49 +35,99 @@
 html,
 body,
 #root {
+
     margin: 0;
     min-height: 100%;
     width: 100%;
+
 }
 
 body {
+
     min-height: 100vh;
+    min-height: 100dvh;
+
+    background: var(--color-background);
+    color: var(--color-text);
+
 }
 
 button,
 input,
 select,
 textarea {
+
     font: inherit;
+
 }
 
 button {
+
     cursor: pointer;
+
 }
 
 button:disabled {
+
     cursor: default;
+
 }
 
 button:focus-visible {
+
     outline: 2px solid var(--color-heart);
     outline-offset: 3px;
+
 }
 
 .activity-app {
+
     width: 100%;
+
     min-height: 100vh;
-    padding: 20px;
+    min-height: 100dvh;
+
+    padding: 10px 16px;
 
     display: flex;
     justify-content: center;
     align-items: flex-start;
+
+}
+
+::selection {
+
+    background: var(--color-completed);
+    color: var(--color-text);
+
+}
+
+::-webkit-scrollbar {
+
+    width: 6px;
+    height: 6px;
+
+}
+
+::-webkit-scrollbar-track {
+
+    background: var(--color-background);
+
+}
+
+::-webkit-scrollbar-thumb {
+
+    background: var(--color-border);
+    border-radius: 10px;
+
 }
 
 @media (max-width: 600px) {
 
     .activity-app {
-        padding: 8px;
+
+        padding: 6px;
+
     }
 
 }
