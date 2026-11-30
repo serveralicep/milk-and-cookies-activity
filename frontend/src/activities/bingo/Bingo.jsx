@@ -939,6 +939,10 @@ function toggleSquare(index) {
 
 )}
 
+                        </div>
+
+                    </div>
+
                     </>
 
                 )}
