@@ -938,282 +938,171 @@ async def deliver_verification_request(
 # ============================================================
 
 async def activate_verification_buttons(
-    guild_id,
-    collection_id,
-    request_id
+    guild_id, collection_id, request_id
 ):
-
     if not verification_enabled():
-
         return False
 
     token = os.environ.get("DISCORD_TOKEN")
-
     if not token:
+        return False
 
+    guild_id, collection_id, request_id = map(
+        str, (guild_id, collection_id, request_id)
+    )
+    message_id = None
+
+    async def fail(code):
+        if message_id:
+            try:
+                await run_in_threadpool(
+                    db.fail_verification_button_activation,
+                    guild_id, collection_id, request_id,
+                    message_id, code
+                )
+            except Exception as error:
+                logger.warning(
+                    "[BINGO ACTIVATION TRACKING] request=%s error=%s",
+                    request_id, type(error).__name__
+                )
         return False
 
     try:
-
         request = await run_in_threadpool(
-
             db.get_verification_request,
-
-            guild_id,
-
-            collection_id,
-
-            request_id
+            guild_id, collection_id, request_id
         )
-
-        if request is None:
-
-            return False
-
         if (
-
-            request["status"] != "pending"
-
-            or request.get("delivery_status")
-            != "delivered"
-
+            not request or request["status"] != "pending"
+            or request.get("delivery_status") != "delivered"
             or not request.get("message_id")
-
             or not request.get("channel_id")
         ):
-
             return False
 
-        channel_id = str(
-            request["channel_id"]
-        )
+        message_id = str(request["message_id"])
+        channel_id = str(request["channel_id"])
+        headers = {"Authorization": f"Bot {token}"}
+        url = f"{DISCORD_API}/channels/{channel_id}/messages/{message_id}"
 
-        message_id = str(
-            request["message_id"]
-        )
-
-        headers = {
-
-            "Authorization": f"Bot {token}"
-        }
-
-        async with httpx.AsyncClient(
-            timeout=20.0
-        ) as client:
-
-            # Recheck channel privacy before activation.
-
+        async with httpx.AsyncClient(timeout=20.0) as client:
             validation = await validate_verification_channel(
-
-                client,
-
-                guild_id,
-
-                channel_id,
-
-                token
+                client, guild_id, channel_id, token
             )
-
             if validation["status"] != "valid":
-
-                return False
-
-            # Retrieve the existing Discord message.
-
-            message_url = (
-
-                f"{DISCORD_API}/channels/"
-
-                f"{channel_id}/messages/{message_id}"
-            )
+                return await fail(validation["status"])
 
             response = await client.get(
-
-                message_url,
-
-                headers=headers
+                f"{DISCORD_API}/users/@me", headers=headers
             )
-
             response.raise_for_status()
+            bot_id = str(response.json()["id"])
 
+            response = await client.get(url, headers=headers)
+            response.raise_for_status()
             message = response.json()
 
-            expected_ids = {
-
-                f"bingo_verify:approve:{request_id}",
-
-                f"bingo_verify:reject:{request_id}"
-            }
+            if (
+                str(message.get("id")) != message_id
+                or not matches_verification_message(
+                    message, request_id, channel_id, bot_id
+                )
+            ):
+                return await fail("message_identity_mismatch")
 
             buttons = [
-
-                component
-
-                for row in message.get("components", [])
-
-                for component in row.get("components", [])
-
-                if component.get("type") == 2
+                button for row in message.get("components", [])
+                for button in row.get("components", [])
             ]
 
-            actual_ids = {
-
-                button.get("custom_id")
-
-                for button in buttons
+            # Never rewrite a reviewed or otherwise unexpected message.
+            expected_labels = {
+                f"bingo_verify:approve:{request_id}": "Approve",
+                f"bingo_verify:reject:{request_id}": "Reject"
             }
-
-            if actual_ids != expected_ids:
-
-                return False
-
-            # Do not reactivate a previously reviewed message.
-
             if any(
-
-                button.get("label") in (
-                    "Approved",
-                    "Rejected"
-                )
-
+                button.get("label") != expected_labels.get(button.get("custom_id"))
                 for button in buttons
             ):
-
-                return False
-
-            # Already activated: no additional edit needed.
-
-            if all(
-
-                not button.get("disabled", False)
-
-                for button in buttons
-            ):
-
-                return True
-
-            # Recheck database status before editing.
+                return await fail("unexpected_button_labels")
 
             latest = await run_in_threadpool(
-
                 db.get_verification_request,
-
-                guild_id,
-
-                collection_id,
-
-                request_id
+                guild_id, collection_id, request_id
             )
-
             if (
-
-                latest is None
-
-                or latest["status"] != "pending"
-
-                or latest.get("delivery_status")
-                != "delivered"
-
-                or str(latest.get("message_id"))
-                != message_id
-
-                or str(latest.get("channel_id"))
-                != channel_id
+                not latest or latest["status"] != "pending"
+                or latest.get("delivery_status") != "delivered"
+                or str(latest.get("message_id")) != message_id
+                or str(latest.get("channel_id")) != channel_id
             ):
-
                 return False
 
-            response = await client.patch(
+            if any(button.get("disabled", False) for button in buttons):
+                response = await client.patch(
+                    url, headers=headers,
+                    json={"components": verification_components(
+                        request_id, disabled=False
+                    )}
+                )
+                response.raise_for_status()
+                updated = response.json()
+                if not matches_verification_message(
+                    updated, request_id, channel_id, bot_id
+                ):
+                    return await fail("activation_response_mismatch")
+                if any(
+                    button.get("disabled", False)
+                    or button.get("label") != expected_labels.get(button.get("custom_id"))
+                    for row in updated.get("components", [])
+                    for button in row.get("components", [])
+                ):
+                    return await fail("activation_unconfirmed")
 
-                message_url,
-
-                headers=headers,
-
-                json={
-
-                    "components": verification_components(
-
-                        request_id,
-
-                        disabled=False
-                    )
-                }
+            return await run_in_threadpool(
+                db.confirm_verification_button_activation,
+                guild_id, collection_id, request_id, message_id
             )
 
-            response.raise_for_status()
-
-            return True
-
     except Exception as error:
-
         logger.warning(
-
-            "[BINGO VERIFICATION ACTIVATION] "
-            "request=%s error=%s",
-
-            request_id,
-
-            type(error).__name__
+            "[BINGO VERIFICATION ACTIVATION] request=%s error=%s",
+            request_id, type(error).__name__
         )
-
-        return False
+        return await fail(type(error).__name__)
         
 # ============================================================
 # VALIDATE EXISTING VERIFICATION MESSAGE
 # ============================================================
 
 def matches_verification_message(
-    message,
-    request_id,
-    channel_id,
-    bot_id
+    message, request_id, channel_id, bot_id
 ):
-
-    if str(message.get("channel_id")) != str(channel_id):
-
+    if (
+        str(message.get("channel_id")) != str(channel_id)
+        or str(message.get("author", {}).get("id")) != str(bot_id)
+        or message.get("webhook_id")
+    ):
         return False
 
-    if str(
-        message.get("author", {}).get("id")
-    ) != str(bot_id):
-
-        return False
-
-    expected_footer = (
-        f"Milk and Cookies • Verification {request_id}"
-    )
-
-    footer_matches = any(
-
-        embed.get("footer", {}).get("text")
-        == expected_footer
-
+    expected_footer = f"Milk and Cookies • Verification {request_id}"
+    if not any(
+        embed.get("footer", {}).get("text") == expected_footer
         for embed in message.get("embeds", [])
-    )
-
-    if not footer_matches:
-
+    ):
         return False
 
-    expected_ids = {
+    rows = message.get("components", [])
+    if len(rows) != 1 or rows[0].get("type") != 1:
+        return False
+    buttons = rows[0].get("components", [])
+    if len(buttons) != 2 or any(b.get("type") != 2 for b in buttons):
+        return False
 
+    return {b.get("custom_id") for b in buttons} == {
         f"bingo_verify:approve:{request_id}",
-
         f"bingo_verify:reject:{request_id}"
     }
-
-    actual_ids = {
-
-        component.get("custom_id")
-
-        for row in message.get("components", [])
-
-        for component in row.get("components", [])
-
-        if component.get("type") == 2
-    }
-
-    return actual_ids == expected_ids
 
 
 # ============================================================
@@ -1578,9 +1467,3 @@ async def recover_verification_delivery(
 
             "request_id": request_id
         }
-
-
-
-
-
-
