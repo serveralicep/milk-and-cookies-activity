@@ -816,6 +816,11 @@ async def deliver_verification_request(
 
         if not attached:
 
+            await record_delivery_failure(
+                True,
+                "confirmation_failed"
+            )
+
             logger.error(
 
                 "[BINGO VERIFICATION RECOVERY] "
@@ -882,13 +887,21 @@ async def deliver_verification_request(
                 message_id
             )
 
+        
+        recorded = await record_delivery_failure(
+
+            send_started,
+
+            type(error).__name__
+        )
+
         return {
 
             "status": (
 
                 "delivery_uncertain"
 
-                if send_started
+                if send_started or not recorded
 
                 else "delivery_failed"
             ),
