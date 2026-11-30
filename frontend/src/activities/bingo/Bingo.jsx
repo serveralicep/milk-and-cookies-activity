@@ -41,7 +41,7 @@ const BINGO_LINES = [
 // BINGO ACTIVITY
 // ============================================================
 
-export default function Bingo({ onLeaderboard }) {
+export default function Bingo({ onLeaderboard, onStudio, canManage }) {
 
     const [card, setCard] = useState(null);
 
@@ -1085,6 +1085,7 @@ function toggleSquare(index) {
                     </div>
                 )}
 
+                {canManage && <div className="bingo-actions"><button className="bingo-action" disabled={busy || loading || savingSquares || showPublishConfirm || showRegenerateConfirm} onClick={() => { if (!requestLock.current && !queueRunning.current) onStudio(); }}>♡ Open Studio</button></div>}
                 <footer className="bingo-footer">
 
                     Good luck, little cookies.
