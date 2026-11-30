@@ -561,7 +561,7 @@ function toggleSquare(index) {
 
                 <header className="bingo-header">
 
-                    <SatinBow width={85} />
+                    <SatinBow width={52} />
 
                     <p className="bingo-brand">
                         Milk &amp; Cookies
@@ -939,15 +939,6 @@ function toggleSquare(index) {
 
 )}
 
-                        </div>
-
-                    </div>
-
-                    </>
-
-                )}
-                
-                
 <div className="bingo-actions">
 
     <button
@@ -1080,6 +1071,19 @@ function toggleSquare(index) {
     </div>
 
 )}
+
+                        </div>
+                    </div>
+                    </>
+                )}
+
+                {(!card || loadFailed) && !loading && (
+                    <div className="bingo-actions">
+                        <button className="bingo-action" onClick={onLeaderboard} disabled={busy || savingSquares}>
+                            ♡ Leaderboard
+                        </button>
+                    </div>
+                )}
 
                 <footer className="bingo-footer">
 
