@@ -803,7 +803,7 @@ async def deliver_verification_request(
 
         attached = await run_in_threadpool(
 
-            db.attach_verification_message,
+            db.confirm_verification_delivery,
 
             guild_id,
 
