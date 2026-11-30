@@ -269,10 +269,10 @@ async def publish_bingo_card(
             db.confirm_publication,
             guild_id,
             user_id,
+            card_id,
             lines,
             message_id
         )
-
         if not confirmed:
 
             await run_in_threadpool(
