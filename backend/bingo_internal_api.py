@@ -324,6 +324,7 @@ async def lookup_verification(
             detail="Verification request not found."
         )
 
+    
     return {
 
         "request_id": request["request_id"],
@@ -332,10 +333,11 @@ async def lookup_verification(
 
         "status": request["status"],
 
+        "reviewer_id": request.get("reviewer_id"),
+
         "is_own_request": (
 
             str(request["user_id"])
             == reviewer_id
         )
     }
-
