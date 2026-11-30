@@ -1342,6 +1342,243 @@ async def find_existing_verification_message(
             matches[0]["id"]
         )
     }
+    
+# ============================================================
+# RECOVER INTERRUPTED VERIFICATION DELIVERY
+# ============================================================
+
+async def recover_verification_delivery(
+    guild_id,
+    collection_id,
+    request_id
+):
+
+    if not verification_enabled():
+
+        return {
+            "status": "verification_disabled"
+        }
+
+    token = os.environ.get("DISCORD_TOKEN")
+
+    if not token:
+
+        return {
+            "status": "not_configured"
+        }
+
+    guild_id = str(guild_id)
+
+    collection_id = str(collection_id)
+
+    request_id = str(request_id)
+
+    try:
+
+        request = await run_in_threadpool(
+
+            db.get_verification_request,
+
+            guild_id,
+
+            collection_id,
+
+            request_id
+        )
+
+        if request is None:
+
+            return {
+                "status": "not_found"
+            }
+
+        if request["status"] != "pending":
+
+            return {
+                "status": "already_reviewed"
+            }
+
+        delivery_status = request.get(
+            "delivery_status"
+        )
+
+
+        # ====================================================
+        # RECOVER EXISTING BUTTON ACTIVATION
+        # ====================================================
+
+        if delivery_status == "delivered":
+
+            activated = await activate_verification_buttons(
+
+                guild_id,
+
+                collection_id,
+
+                request_id
+            )
+
+            return {
+
+                "status": "already_delivered",
+
+                "request_id": request_id,
+
+                "message_id": request.get("message_id"),
+
+                "buttons_activated": activated
+            }
+
+
+        # ====================================================
+        # CHECK RECOVERY ELIGIBILITY
+        # ====================================================
+
+        if delivery_status not in (
+
+            "sending",
+
+            "uncertain"
+        ):
+
+            return {
+
+                "status": "recovery_not_required",
+
+                "delivery_status": delivery_status
+            }
+
+        channel_id = request.get("channel_id")
+
+        if not channel_id:
+
+            return {
+                "status": "no_channel"
+            }
+
+        channel_id = str(channel_id)
+
+
+        # ====================================================
+        # LOCATE ORIGINAL DISCORD MESSAGE
+        # ====================================================
+
+        async with httpx.AsyncClient(
+
+            timeout=20.0
+
+        ) as client:
+
+            discovery = await find_existing_verification_message(
+
+                client,
+
+                guild_id,
+
+                channel_id,
+
+                request_id,
+
+                token
+            )
+
+        if discovery["status"] != "found":
+
+            return {
+
+                **discovery,
+
+                "request_id": request_id
+            }
+
+        message_id = discovery["message_id"]
+
+
+        # ====================================================
+        # RESTORE DATABASE MESSAGE REFERENCE
+        # ====================================================
+
+        recovery = await run_in_threadpool(
+
+            db.reconcile_verification_delivery,
+
+            guild_id,
+
+            collection_id,
+
+            request_id,
+
+            channel_id,
+
+            message_id
+        )
+
+        if recovery["status"] not in (
+
+            "recovered",
+
+            "already_delivered"
+        ):
+
+            return {
+
+                "status": recovery["status"],
+
+                "request_id": request_id
+            }
+
+
+        # ====================================================
+        # ACTIVATE RECOVERED VERIFICATION BUTTONS
+        # ====================================================
+
+        activated = await activate_verification_buttons(
+
+            guild_id,
+
+            collection_id,
+
+            request_id
+        )
+
+        return {
+
+            "status": recovery["status"],
+
+            "request_id": request_id,
+
+            "message_id": message_id,
+
+            "buttons_activated": activated,
+
+            "message_url": (
+
+                f"https://discord.com/channels/"
+
+                f"{guild_id}/{channel_id}/{message_id}"
+            )
+        }
+
+
+    except Exception as error:
+
+        logger.warning(
+
+            "[BINGO VERIFICATION RECOVERY] "
+            "request=%s error=%s",
+
+            request_id,
+
+            type(error).__name__
+        )
+
+        return {
+
+            "status": "recovery_failed",
+
+            "request_id": request_id
+        }
+
 
 
 
