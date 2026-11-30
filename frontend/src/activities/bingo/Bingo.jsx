@@ -749,7 +749,15 @@ function toggleSquare(index) {
 
                         </div>
 
-                        <div className="bingo-stats">
+                        </div>
+
+                        <div className="bingo-control-panel">
+
+                            <h2 className="bingo-panel-title">
+                                Your Progress
+                            </h2>
+
+                            <div className="bingo-stats">
 
                             <div className="bingo-stat">
 
