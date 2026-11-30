@@ -1157,6 +1157,192 @@ async def activate_verification_buttons(
         )
 
         return False
+        
+# ============================================================
+# VALIDATE EXISTING VERIFICATION MESSAGE
+# ============================================================
+
+def matches_verification_message(
+    message,
+    request_id,
+    channel_id,
+    bot_id
+):
+
+    if str(message.get("channel_id")) != str(channel_id):
+
+        return False
+
+    if str(
+        message.get("author", {}).get("id")
+    ) != str(bot_id):
+
+        return False
+
+    expected_footer = (
+        f"Milk and Cookies • Verification {request_id}"
+    )
+
+    footer_matches = any(
+
+        embed.get("footer", {}).get("text")
+        == expected_footer
+
+        for embed in message.get("embeds", [])
+    )
+
+    if not footer_matches:
+
+        return False
+
+    expected_ids = {
+
+        f"bingo_verify:approve:{request_id}",
+
+        f"bingo_verify:reject:{request_id}"
+    }
+
+    actual_ids = {
+
+        component.get("custom_id")
+
+        for row in message.get("components", [])
+
+        for component in row.get("components", [])
+
+        if component.get("type") == 2
+    }
+
+    return actual_ids == expected_ids
+
+
+# ============================================================
+# FIND EXISTING DISCORD VERIFICATION MESSAGE
+# ============================================================
+
+async def find_existing_verification_message(
+    client,
+    guild_id,
+    channel_id,
+    request_id,
+    token
+):
+
+    validation = await validate_verification_channel(
+
+        client,
+
+        guild_id,
+
+        channel_id,
+
+        token
+    )
+
+    if validation["status"] != "valid":
+
+        return validation
+
+    headers = {
+
+        "Authorization": f"Bot {token}"
+    }
+
+    response = await client.get(
+
+        f"{DISCORD_API}/users/@me",
+
+        headers=headers
+    )
+
+    response.raise_for_status()
+
+    bot_id = str(
+        response.json()["id"]
+    )
+
+    before = None
+
+    matches = []
+
+    # Search up to 500 recent channel messages.
+
+    for _ in range(5):
+
+        params = {
+            "limit": 100
+        }
+
+        if before:
+
+            params["before"] = before
+
+        response = await client.get(
+
+            f"{DISCORD_API}/channels/"
+            f"{channel_id}/messages",
+
+            headers=headers,
+
+            params=params
+        )
+
+        response.raise_for_status()
+
+        messages = response.json()
+
+        if not messages:
+
+            break
+
+        for message in messages:
+
+            if matches_verification_message(
+
+                message,
+
+                request_id,
+
+                channel_id,
+
+                bot_id
+            ):
+
+                matches.append(message)
+
+        if len(matches) > 1:
+
+            return {
+                "status": "duplicate_messages"
+            }
+
+        if len(messages) < 100:
+
+            break
+
+        before = str(
+
+            min(
+                int(message["id"])
+                for message in messages
+            )
+        )
+
+    if not matches:
+
+        return {
+            "status": "message_not_found"
+        }
+
+    return {
+
+        "status": "found",
+
+        "message_id": str(
+            matches[0]["id"]
+        )
+    }
+
 
 
 
