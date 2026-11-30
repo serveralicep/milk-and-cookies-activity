@@ -1803,6 +1803,491 @@ def set_collection_display_order(
         )).fetchone()
 
         return format_collection(row)
+        
+# ============================================================
+# RESERVE PERSONAL CARD PUBLICATION
+# ============================================================
+
+def reserve_publication(
+    guild_id,
+    collection_id,
+    user_id,
+    expected_card_id
+):
+
+    guild_id = str(guild_id)
+    collection_id = str(collection_id)
+    user_id = str(user_id)
+
+    with connect() as conn:
+
+        collection = require_published_collection(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+        config = collection["config"]
+
+        if not config.get(
+            "publication_enabled",
+            True
+        ):
+
+            return {
+                "status": "disabled"
+            }
+
+        row = lock_personal_card(
+            conn,
+            guild_id,
+            collection_id,
+            user_id,
+            expected_card_id
+        )
+
+        card = attach_verified_lines(
+            conn,
+            guild_id,
+            collection_id,
+            user_id,
+            format_card(row)
+        )
+
+        card_id = card["card_id"]
+
+        # Resolve the designated publication channel.
+
+        settings_row = conn.execute("""
+            SELECT config
+            FROM bingo_settings
+            WHERE guild_id = %s
+
+        """, (
+            guild_id,
+        )).fetchone()
+
+        settings = (
+            settings_row["config"]
+            if settings_row
+            else {}
+        )
+
+        channel_id = (
+            config.get("publication_channel_id")
+            or settings.get("publication_channel_id")
+        )
+
+        if not channel_id:
+
+            return {
+                "status": "no_channel"
+            }
+
+        channel_id = str(channel_id)
+
+        # Prevent simultaneous publications.
+
+        active = conn.execute("""
+            SELECT publication_id, status
+            FROM bingo_publications
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND user_id = %s
+
+            AND status IN (
+                'pending',
+                'uncertain'
+            )
+
+            LIMIT 1
+
+        """, (
+            guild_id,
+            collection_id,
+            user_id
+        )).fetchone()
+
+        if active:
+
+            return {
+                "status": active["status"],
+                "publication_id": str(
+                    active["publication_id"]
+                )
+            }
+
+        # Calculate the current snapshot statistics.
+
+        detected_count = card["lines"]
+
+        verified_count = len(
+            set(card["verified_lines"])
+            & set(card["detected_lines"])
+        )
+
+        # Prevent repeatedly publishing
+        # an identical progress snapshot.
+
+        existing = conn.execute("""
+            SELECT publication_id, message_id
+            FROM bingo_publications
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND user_id = %s
+            AND card_id = %s
+            AND channel_id = %s
+
+            AND board_snapshot = %s
+            AND completed_snapshot = %s
+            AND verified_lines_snapshot = %s
+            AND collection_name_snapshot = %s
+
+            AND status = 'published'
+
+            ORDER BY created_at DESC
+
+            LIMIT 1
+
+        """, (
+            guild_id,
+            collection_id,
+            user_id,
+            card_id,
+            channel_id,
+            Jsonb(card["board"]),
+            Jsonb(card["completed"]),
+            verified_count,
+            collection["name"]
+        )).fetchone()
+
+        if existing:
+
+            return {
+                "status": "already_published",
+
+                "publication_id": str(
+                    existing["publication_id"]
+                ),
+
+                "message_id": existing["message_id"]
+            }
+
+        # Short cooldown to prevent channel spam.
+
+        recent = conn.execute("""
+            SELECT publication_id
+            FROM bingo_publications
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND user_id = %s
+            AND status = 'published'
+
+            AND updated_at >
+                CURRENT_TIMESTAMP
+                - INTERVAL '30 seconds'
+
+            LIMIT 1
+
+        """, (
+            guild_id,
+            collection_id,
+            user_id
+        )).fetchone()
+
+        if recent:
+
+            return {
+                "status": "cooldown",
+                "retry_after": 30
+            }
+
+        # Create an independent publication record.
+
+        publication_id = str(uuid.uuid4())
+
+        conn.execute("""
+            INSERT INTO bingo_publications (
+
+                publication_id,
+                guild_id,
+                collection_id,
+                user_id,
+                card_id,
+
+                lines,
+                status,
+                channel_id,
+
+                board_snapshot,
+                completed_snapshot,
+                verified_lines_snapshot,
+                collection_name_snapshot
+
+            )
+
+            VALUES (
+
+                %s, %s, %s, %s, %s,
+
+                %s, 'pending', %s,
+
+                %s, %s, %s, %s
+
+            )
+
+        """, (
+            publication_id,
+            guild_id,
+            collection_id,
+            user_id,
+            card_id,
+
+            detected_count,
+            channel_id,
+
+            Jsonb(card["board"]),
+            Jsonb(card["completed"]),
+            verified_count,
+            collection["name"]
+        ))
+
+        return {
+
+            "status": "reserved",
+
+            "publication_id": publication_id,
+
+            "guild_id": guild_id,
+
+            "collection_id": collection_id,
+
+            "collection_name": collection["name"],
+
+            "user_id": user_id,
+
+            "card_id": card_id,
+
+            "channel_id": channel_id,
+
+            "card": card,
+
+            "lines": detected_count,
+
+            "verified_count": verified_count
+        }
+
+
+# ============================================================
+# CONFIRM SUCCESSFUL PUBLICATION
+# ============================================================
+
+def confirm_publication(
+    guild_id,
+    collection_id,
+    user_id,
+    publication_id,
+    message_id
+):
+
+    guild_id = str(guild_id)
+    collection_id = str(collection_id)
+    user_id = str(user_id)
+
+    with connect() as conn:
+
+        lock_collection(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+        row = conn.execute("""
+            UPDATE bingo_publications
+
+            SET status = 'published',
+                message_id = %s,
+                updated_at = CURRENT_TIMESTAMP
+
+            WHERE publication_id = %s
+            AND guild_id = %s
+            AND collection_id = %s
+            AND user_id = %s
+
+            AND status IN (
+                'pending',
+                'uncertain'
+            )
+
+            RETURNING card_id, lines
+
+        """, (
+            str(message_id),
+            str(publication_id),
+            guild_id,
+            collection_id,
+            user_id
+        )).fetchone()
+
+        if row is None:
+
+            return False
+
+        # Preserve legacy publication statistics.
+        # These do not award leaderboard points.
+
+        conn.execute("""
+            UPDATE bingo_cards
+
+            SET published_lines = GREATEST(
+                    published_lines,
+                    %s
+                ),
+
+                updated_at = CURRENT_TIMESTAMP
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND user_id = %s
+            AND card_id = %s
+
+        """, (
+            row["lines"],
+            guild_id,
+            collection_id,
+            user_id,
+            str(row["card_id"])
+        ))
+
+        return True
+
+
+# ============================================================
+# RECORD PUBLICATION FAILURE
+# ============================================================
+
+def fail_publication(
+    guild_id,
+    collection_id,
+    user_id,
+    publication_id,
+    uncertain=True
+):
+
+    status = (
+        "uncertain"
+        if uncertain
+        else "failed"
+    )
+
+    with connect() as conn:
+
+        result = conn.execute("""
+            UPDATE bingo_publications
+
+            SET status = %s,
+                updated_at = CURRENT_TIMESTAMP
+
+            WHERE publication_id = %s
+            AND guild_id = %s
+            AND collection_id = %s
+            AND user_id = %s
+
+            AND status = 'pending'
+
+        """, (
+            status,
+            str(publication_id),
+            str(guild_id),
+            str(collection_id),
+            str(user_id)
+        ))
+
+        return result.rowcount == 1
+
+
+# ============================================================
+# GET PERSONAL PUBLICATION HISTORY
+# ============================================================
+
+def get_publication_history(
+    guild_id,
+    collection_id,
+    user_id,
+    limit=20
+):
+
+    limit = max(
+        1,
+        min(int(limit), 100)
+    )
+
+    with connect() as conn:
+
+        rows = conn.execute("""
+            SELECT
+
+                publication_id,
+                collection_id,
+                card_id,
+
+                collection_name_snapshot,
+                board_snapshot,
+                completed_snapshot,
+
+                lines,
+                verified_lines_snapshot,
+
+                channel_id,
+                message_id,
+                created_at
+
+            FROM bingo_publications
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND user_id = %s
+
+            AND status = 'published'
+
+            ORDER BY
+                created_at DESC,
+                publication_id
+
+            LIMIT %s
+
+        """, (
+            str(guild_id),
+            str(collection_id),
+            str(user_id),
+            limit
+        )).fetchall()
+
+        publications = []
+
+        for row in rows:
+
+            publication = dict(row)
+
+            for key in (
+                "publication_id",
+                "collection_id",
+                "card_id"
+            ):
+
+                publication[key] = str(
+                    publication[key]
+                )
+
+            publications.append(
+                publication
+            )
+
+        return publications
+
 
 
 
