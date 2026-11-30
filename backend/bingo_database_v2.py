@@ -3700,6 +3700,255 @@ def reconcile_verification_delivery(
             "request":
                 format_verification_request(recovered)
         }
+        
+# ============================================================
+# CONFIRM VERIFICATION BUTTON ACTIVATION
+# ============================================================
+
+def confirm_verification_button_activation(
+    guild_id,
+    collection_id,
+    request_id,
+    message_id
+):
+
+    with connect() as conn:
+
+        result = conn.execute(
+
+            """
+            UPDATE bingo_verification_requests
+
+            SET
+                buttons_activated = TRUE,
+
+                buttons_activated_at = CURRENT_TIMESTAMP,
+
+                button_activation_error = NULL
+
+            WHERE guild_id = %s
+
+            AND collection_id = %s
+
+            AND request_id = %s
+
+            AND message_id = %s
+
+            AND status = 'pending'
+
+            AND delivery_status = 'delivered'
+            """,
+
+            (
+                str(guild_id),
+
+                str(collection_id),
+
+                str(request_id),
+
+                str(message_id)
+            )
+        )
+
+        return result.rowcount == 1
+
+
+# ============================================================
+# RECORD VERIFICATION BUTTON ACTIVATION FAILURE
+# ============================================================
+
+def fail_verification_button_activation(
+    guild_id,
+    collection_id,
+    request_id,
+    message_id,
+    error_code="activation_failed"
+):
+
+    with connect() as conn:
+
+        result = conn.execute(
+
+            """
+            UPDATE bingo_verification_requests
+
+            SET
+                button_activation_error = %s
+
+            WHERE guild_id = %s
+
+            AND collection_id = %s
+
+            AND request_id = %s
+
+            AND message_id = %s
+
+            AND status = 'pending'
+
+            AND delivery_status = 'delivered'
+
+            AND buttons_activated = FALSE
+            """,
+
+            (
+                str(error_code)[:200],
+
+                str(guild_id),
+
+                str(collection_id),
+
+                str(request_id),
+
+                str(message_id)
+            )
+        )
+
+        return result.rowcount == 1
+
+
+# ============================================================
+# ADMINISTRATOR VERIFICATION RECOVERY QUEUE
+# ============================================================
+
+def get_verification_recovery_queue(
+    guild_id,
+    collection_id,
+    limit=50
+):
+
+    limit = max(
+        1,
+        min(int(limit), 100)
+    )
+
+    with connect() as conn:
+
+        rows = conn.execute(
+
+            """
+            SELECT
+
+                request_id,
+
+                guild_id,
+
+                collection_id,
+
+                user_id,
+
+                card_id,
+
+                status,
+
+                channel_id,
+
+                message_id,
+
+                delivery_status,
+
+                delivery_attempted_at,
+
+                delivery_error,
+
+                buttons_activated,
+
+                buttons_activated_at,
+
+                button_activation_error,
+
+                created_at,
+
+                CASE
+
+                    WHEN delivery_status = 'not_sent'
+
+                    THEN 'send_request'
+
+                    WHEN delivery_status = 'failed'
+
+                    THEN 'retry_delivery'
+
+                    WHEN delivery_status = 'uncertain'
+
+                    THEN 'recover_message'
+
+                    WHEN delivery_status = 'sending'
+
+                    THEN 'recover_message'
+
+                    WHEN delivery_status = 'delivered'
+
+                    AND buttons_activated = FALSE
+
+                    THEN 'activate_buttons'
+
+                END AS recovery_action
+
+            FROM bingo_verification_requests
+
+            WHERE guild_id = %s
+
+            AND collection_id = %s
+
+            AND status = 'pending'
+
+            AND (
+
+                delivery_status IN (
+
+                    'not_sent',
+
+                    'failed',
+
+                    'uncertain'
+                )
+
+                OR (
+
+                    delivery_status = 'sending'
+
+                    AND (
+
+                        delivery_attempted_at IS NULL
+
+                        OR delivery_attempted_at <=
+
+                            CURRENT_TIMESTAMP
+
+                            - INTERVAL '5 minutes'
+                    )
+                )
+
+                OR (
+
+                    delivery_status = 'delivered'
+
+                    AND buttons_activated = FALSE
+                )
+            )
+
+            ORDER BY created_at ASC, request_id ASC
+
+            LIMIT %s
+            """,
+
+            (
+                str(guild_id),
+
+                str(collection_id),
+
+                limit
+            )
+
+        ).fetchall()
+
+        return [
+
+            format_verification_request(row)
+
+            for row in rows
+        ]
+
 
 
 
