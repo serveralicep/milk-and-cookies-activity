@@ -703,7 +703,12 @@ function toggleSquare(index) {
                                         key={index}
                                         type="button"
                                         className={classes}
-                                        disabled={isFree || busy || showRegenerateConfirm}
+                                        disabled={
+                                            isFree ||
+                                            busy ||
+                                            showRegenerateConfirm ||
+                                            showPublishConfirm
+                                        }
                                         aria-pressed={isCompleted}
                                         onClick={() =>
                                             toggleSquare(index)
