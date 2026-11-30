@@ -24,7 +24,11 @@ BINGO_DECORATION = "୨୧ ─────── ♡ ─────── ୨�
 # ============================================================
 
 
-async def publish_bingo_card(guild_id, user_id):
+async def publish_bingo_card(
+    guild_id,
+    user_id,
+    expected_card_id=None
+):
 
     if os.environ.get(
         "BINGO_PUBLICATION_ENABLED",
@@ -51,7 +55,8 @@ async def publish_bingo_card(guild_id, user_id):
     reservation = await run_in_threadpool(
         db.reserve_publication,
         guild_id,
-        user_id
+        user_id,
+        expected_card_id
     )
 
     if reservation["status"] != "reserved":
@@ -59,6 +64,8 @@ async def publish_bingo_card(guild_id, user_id):
         return reservation
 
     card = reservation["card"]
+    
+    card_id = reservation["card_id"]
 
     lines = reservation["lines"]
 
