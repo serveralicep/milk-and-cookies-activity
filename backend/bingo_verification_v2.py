@@ -750,6 +750,7 @@ async def deliver_verification_request(
                 }
             )
 
+            
             if response.status_code in (
 
                 400,
@@ -765,9 +766,23 @@ async def deliver_verification_request(
                 429
             ):
 
+                recorded = await record_delivery_failure(
+
+                    False,
+
+                    f"discord_http_{response.status_code}"
+                )
+
                 return {
 
-                    "status": "delivery_failed",
+                    "status": (
+
+                        "delivery_failed"
+
+                        if recorded
+
+                        else "delivery_uncertain"
+                    ),
 
                     "discord_status":
                         response.status_code,
