@@ -409,13 +409,25 @@ async def deliver_verification_request(
             "status": "already_reviewed"
         }
 
+    
     if request.get("message_id"):
+
+        buttons_activated = await activate_verification_buttons(
+
+            guild_id,
+
+            collection_id,
+
+            request_id
+        )
 
         return {
 
             "status": "already_delivered",
 
-            "message_id": request["message_id"]
+            "message_id": request["message_id"],
+
+            "buttons_activated": buttons_activated
         }
 
     collection = await run_in_threadpool(
