@@ -29,6 +29,8 @@ from backend.discord_members import get_member_profiles
 
 from backend import bingo_database_v2 as db
 
+from backend.bingo_publication_v2 import publish_bingo_card
+
 
 router = APIRouter(prefix="/api/bingo/v2")
 
@@ -660,4 +662,221 @@ def retrieve_verifications(
 
         "verifications": requests
     }
+    
+# ============================================================
+# PUBLISH PERSONAL COLLECTION CARD
+# ============================================================
+
+@router.post(
+    "/collections/{collection_id}/publish"
+)
+async def publish_card(
+
+    request: CardRequest,
+
+    session=Depends(get_collection_session)
+
+):
+
+    guild_id = session["guild_id"]
+
+    collection_id = session["collection_id"]
+
+    user_id = session["user_id"]
+
+    try:
+
+        result = await publish_bingo_card(
+
+            guild_id,
+
+            collection_id,
+
+            user_id,
+
+            expected_card_id=str(
+                request.card_id
+            )
+        )
+
+    except ValueError as error:
+
+        raise HTTPException(
+
+            status_code=409,
+
+            detail=str(error)
+        )
+
+    status = result["status"]
+
+
+    # ========================================================
+    # SUCCESSFUL PUBLICATION
+    # ========================================================
+
+    if status == "published":
+
+        card = await run_in_threadpool(
+
+            db.get_card,
+
+            guild_id,
+
+            collection_id,
+
+            user_id
+        )
+
+        return {
+
+            **card_response(
+                card,
+                session
+            ),
+
+            "published": True,
+
+            "publication_id":
+                result["publication_id"],
+
+            "message_url":
+                result["message_url"],
+
+            "detected_count":
+                result["lines"],
+
+            "verified_count":
+                result["verified_count"]
+        }
+
+
+    # ========================================================
+    # PUBLICATION ERROR MESSAGES
+    # ========================================================
+
+    errors = {
+
+        "publication_disabled": (
+
+            503,
+
+            "Card publication is temporarily "
+            "disabled during testing."
+        ),
+
+        "disabled": (
+
+            403,
+
+            "Publication is disabled "
+            "for this Bingo collection."
+        ),
+
+        "not_configured": (
+
+            503,
+
+            "Bingo publication is temporarily "
+            "unavailable."
+        ),
+
+        "no_channel": (
+
+            409,
+
+            "A publication channel has "
+            "not been configured."
+        ),
+
+        "invalid_channel": (
+
+            409,
+
+            "The configured publication "
+            "channel is invalid."
+        ),
+
+        "already_published": (
+
+            409,
+
+            "You have already published "
+            "this version of your card."
+        ),
+
+        "pending": (
+
+            409,
+
+            "Your previous publication "
+            "is still being processed."
+        ),
+
+        "uncertain": (
+
+            409,
+
+            "Your previous publication "
+            "requires confirmation before "
+            "you can publish again."
+        ),
+
+        "cooldown": (
+
+            429,
+
+            "Please wait before publishing "
+            "another card."
+        ),
+
+        "failed": (
+
+            502,
+
+            "Your card could not be published. "
+            "Your Bingo progress is still saved."
+        )
+    }
+
+    status_code, detail = errors.get(
+
+        status,
+
+        (
+
+            500,
+
+            "An unexpected publication "
+            "error occurred."
+        )
+    )
+
+    if status == "cooldown":
+
+        raise HTTPException(
+
+            status_code=status_code,
+
+            detail=detail,
+
+            headers={
+
+                "Retry-After": str(
+
+                    result.get(
+                        "retry_after",
+                        30
+                    )
+                )
+            }
+        )
+
+    raise HTTPException(
+
+        status_code=status_code,
+
+        detail=detail
+    )
+
 
