@@ -2287,6 +2287,611 @@ def get_publication_history(
             )
 
         return publications
+        
+# ============================================================
+# FORMAT VERIFICATION REQUEST
+# ============================================================
+
+def format_verification_request(row):
+
+    if row is None:
+        return None
+
+    request = dict(row)
+
+    for key in (
+        "request_id",
+        "collection_id",
+        "card_id"
+    ):
+
+        request[key] = str(request[key])
+
+    return request
+
+
+# ============================================================
+# CREATE VERIFICATION REQUEST
+# ============================================================
+
+def create_verification_request(
+    guild_id,
+    collection_id,
+    user_id,
+    expected_card_id
+):
+
+    guild_id = str(guild_id)
+    collection_id = str(collection_id)
+    user_id = str(user_id)
+
+    with connect() as conn:
+
+        collection = require_published_collection(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+        row = lock_personal_card(
+            conn,
+            guild_id,
+            collection_id,
+            user_id,
+            expected_card_id
+        )
+
+        card = attach_verified_lines(
+            conn,
+            guild_id,
+            collection_id,
+            user_id,
+            format_card(row)
+        )
+
+        detected = set(
+            card["detected_lines"]
+        )
+
+        verified = set(
+            card["verified_lines"]
+        )
+
+        if not detected:
+
+            return {
+                "status": "no_bingo"
+            }
+
+        # Exclude lines that have already
+        # received leaderboard credit.
+
+        eligible = detected - verified
+
+        if not eligible:
+
+            return {
+                "status": "already_verified"
+            }
+
+        # Exclude lines awaiting verification.
+
+        pending_rows = conn.execute("""
+            SELECT requested_lines
+            FROM bingo_verification_requests
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND user_id = %s
+            AND card_id = %s
+            AND status = 'pending'
+
+        """, (
+            guild_id,
+            collection_id,
+            user_id,
+            card["card_id"]
+        )).fetchall()
+
+        pending_lines = set()
+
+        for pending in pending_rows:
+
+            pending_lines.update(
+                pending["requested_lines"]
+            )
+
+        eligible -= pending_lines
+
+        if not eligible:
+
+            return {
+                "status": "already_pending"
+            }
+
+        # Resolve the private verification channel.
+
+        settings_row = conn.execute("""
+            SELECT config
+            FROM bingo_settings
+            WHERE guild_id = %s
+
+        """, (
+            guild_id,
+        )).fetchone()
+
+        settings = (
+            settings_row["config"]
+            if settings_row
+            else {}
+        )
+
+        channel_id = (
+            collection["config"].get(
+                "verification_channel_id"
+            )
+
+            or settings.get(
+                "verification_channel_id"
+            )
+        )
+
+        if not channel_id:
+
+            return {
+                "status": "no_channel"
+            }
+
+        request_id = str(uuid.uuid4())
+
+        # Preserve the original card snapshot.
+
+        request = conn.execute("""
+            INSERT INTO bingo_verification_requests (
+
+                request_id,
+                guild_id,
+                collection_id,
+                user_id,
+                card_id,
+
+                board,
+                completed,
+                requested_lines,
+
+                status,
+                channel_id
+
+            )
+
+            VALUES (
+
+                %s, %s, %s, %s, %s,
+
+                %s, %s, %s,
+
+                'pending', %s
+
+            )
+
+            RETURNING *
+
+        """, (
+            request_id,
+            guild_id,
+            collection_id,
+            user_id,
+            card["card_id"],
+
+            Jsonb(card["board"]),
+            Jsonb(card["completed"]),
+            Jsonb(sorted(eligible)),
+
+            str(channel_id)
+        )).fetchone()
+
+        return {
+            "status": "created",
+
+            "collection_name": collection["name"],
+
+            "request": format_verification_request(
+                request
+            )
+        }
+
+
+# ============================================================
+# ATTACH DISCORD VERIFICATION MESSAGE
+# ============================================================
+
+def attach_verification_message(
+    guild_id,
+    collection_id,
+    request_id,
+    message_id
+):
+
+    with connect() as conn:
+
+        result = conn.execute("""
+            UPDATE bingo_verification_requests
+
+            SET message_id = %s
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND request_id = %s
+            AND message_id IS NULL
+
+        """, (
+            str(message_id),
+            str(guild_id),
+            str(collection_id),
+            str(request_id)
+        ))
+
+        return result.rowcount == 1
+
+
+# ============================================================
+# GET INDIVIDUAL VERIFICATION REQUEST
+# ============================================================
+
+def get_verification_request(
+    guild_id,
+    collection_id,
+    request_id
+):
+
+    with connect() as conn:
+
+        row = conn.execute("""
+            SELECT *
+            FROM bingo_verification_requests
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND request_id = %s
+
+        """, (
+            str(guild_id),
+            str(collection_id),
+            str(request_id)
+        )).fetchone()
+
+        return format_verification_request(row)
+
+
+# ============================================================
+# GET PENDING VERIFICATION REQUESTS
+# ============================================================
+
+def get_pending_verifications(
+    guild_id,
+    collection_id,
+    limit=50
+):
+
+    limit = max(
+        1,
+        min(int(limit), 100)
+    )
+
+    with connect() as conn:
+
+        rows = conn.execute("""
+            SELECT *
+            FROM bingo_verification_requests
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND status = 'pending'
+
+            ORDER BY created_at, request_id
+
+            LIMIT %s
+
+        """, (
+            str(guild_id),
+            str(collection_id),
+            limit
+        )).fetchall()
+
+        return [
+            format_verification_request(row)
+            for row in rows
+        ]
+
+
+# ============================================================
+# GET PERSONAL VERIFICATION HISTORY
+# ============================================================
+
+def get_personal_verifications(
+    guild_id,
+    collection_id,
+    user_id,
+    limit=50
+):
+
+    limit = max(
+        1,
+        min(int(limit), 100)
+    )
+
+    with connect() as conn:
+
+        rows = conn.execute("""
+            SELECT *
+            FROM bingo_verification_requests
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND user_id = %s
+
+            ORDER BY
+                created_at DESC,
+                request_id
+
+            LIMIT %s
+
+        """, (
+            str(guild_id),
+            str(collection_id),
+            str(user_id),
+            limit
+        )).fetchall()
+
+        return [
+            format_verification_request(row)
+            for row in rows
+        ]
+
+
+# ============================================================
+# REVIEW VERIFICATION REQUEST
+# ============================================================
+
+def review_verification_request(
+    guild_id,
+    collection_id,
+    request_id,
+    reviewer_id,
+    approved,
+    review_note=""
+):
+
+    # IMPORTANT:
+    # The calling API must authenticate the reviewer
+    # and verify their review permissions first.
+
+    guild_id = str(guild_id)
+    collection_id = str(collection_id)
+    reviewer_id = str(reviewer_id)
+
+    if type(approved) is not bool:
+
+        raise ValueError(
+            "Invalid verification decision."
+        )
+
+    if not isinstance(review_note, str):
+
+        raise ValueError(
+            "Invalid review note."
+        )
+
+    review_note = review_note.strip()
+
+    if len(review_note) > 1000:
+
+        raise ValueError(
+            "Review notes cannot exceed "
+            "1000 characters."
+        )
+
+    with connect() as conn:
+
+        lock_collection(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+        request = conn.execute("""
+            SELECT *
+            FROM bingo_verification_requests
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND request_id = %s
+
+            FOR UPDATE
+
+        """, (
+            guild_id,
+            collection_id,
+            str(request_id)
+        )).fetchone()
+
+        if request is None:
+
+            raise ValueError(
+                "Verification request not found."
+            )
+
+        if request["status"] != "pending":
+
+            return {
+                "status": "already_reviewed",
+
+                "request": format_verification_request(
+                    request
+                )
+            }
+
+        # Prevent self-approval.
+
+        if (
+            approved
+            and request["user_id"] == reviewer_id
+        ):
+
+            raise ValueError(
+                "You cannot approve your own "
+                "Bingo verification request."
+            )
+
+        awarded = 0
+
+        if approved:
+
+            # Validate the original saved snapshot,
+            # not the member's current active card.
+
+            board = request["board"]
+            completed = request["completed"]
+            requested = request["requested_lines"]
+
+            if (
+                not isinstance(board, list)
+                or len(board) != 25
+            ):
+
+                raise ValueError(
+                    "Invalid verification board."
+                )
+
+            if (
+                not isinstance(completed, list)
+
+                or any(
+                    type(square) is not int
+                    or not 0 <= square <= 24
+                    for square in completed
+                )
+            ):
+
+                raise ValueError(
+                    "Invalid completed squares."
+                )
+
+            if (
+                not isinstance(requested, list)
+
+                or not requested
+
+                or any(
+                    type(line) is not int
+                    or not 0 <= line <= 11
+                    for line in requested
+                )
+            ):
+
+                raise ValueError(
+                    "Invalid requested Bingo lines."
+                )
+
+            detected = set(
+                get_bingo_lines(completed)
+            )
+
+            requested = set(requested)
+
+            if not requested.issubset(detected):
+
+                raise ValueError(
+                    "The saved card does not "
+                    "contain every requested line."
+                )
+
+            # Award each unique line only once.
+
+            for line_index in sorted(requested):
+
+                result = conn.execute("""
+                    INSERT INTO bingo_verified_lines (
+
+                        guild_id,
+                        collection_id,
+                        user_id,
+                        card_id,
+                        line_index,
+                        request_id,
+                        approved_by
+
+                    )
+
+                    VALUES (
+                        %s, %s, %s, %s,
+                        %s, %s, %s
+                    )
+
+                    ON CONFLICT (
+
+                        guild_id,
+                        collection_id,
+                        user_id,
+                        card_id,
+                        line_index
+
+                    )
+
+                    DO NOTHING
+
+                """, (
+                    guild_id,
+                    collection_id,
+                    request["user_id"],
+                    str(request["card_id"]),
+                    line_index,
+                    str(request_id),
+                    reviewer_id
+                ))
+
+                awarded += result.rowcount
+
+        status = (
+            "approved"
+            if approved
+            else "rejected"
+        )
+
+        updated = conn.execute("""
+            UPDATE bingo_verification_requests
+
+            SET status = %s,
+                reviewer_id = %s,
+                review_note = %s,
+                reviewed_at = CURRENT_TIMESTAMP
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND request_id = %s
+            AND status = 'pending'
+
+            RETURNING *
+
+        """, (
+            status,
+            reviewer_id,
+            review_note,
+            guild_id,
+            collection_id,
+            str(request_id)
+        )).fetchone()
+
+        return {
+            "status": status,
+
+            "awarded_lines": awarded,
+
+            "request": format_verification_request(
+                updated
+            )
+        }
+
 
 
 
