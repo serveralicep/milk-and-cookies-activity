@@ -2891,6 +2891,331 @@ def review_verification_request(
                 updated
             )
         }
+        
+# ============================================================
+# VERIFIED COLLECTION LEADERBOARD
+# ============================================================
+
+def get_leaderboard(
+    guild_id,
+    collection_id
+):
+
+    guild_id = str(guild_id)
+    collection_id = str(collection_id)
+
+    with connect() as conn:
+
+        require_published_collection(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+        rows = conn.execute("""
+            SELECT
+
+                user_id,
+
+                COUNT(*) AS verified_lines,
+
+                COUNT(DISTINCT card_id)
+                    AS verified_cards,
+
+                MIN(approved_at)
+                    AS first_approval,
+
+                MAX(approved_at)
+                    AS latest_approval
+
+            FROM bingo_verified_lines
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+
+            GROUP BY user_id
+
+            ORDER BY
+                verified_lines DESC,
+                latest_approval ASC,
+                user_id ASC
+
+        """, (
+            guild_id,
+            collection_id
+        )).fetchall()
+
+        leaderboard = []
+
+        previous_score = None
+        rank = 0
+
+        for position, row in enumerate(
+            rows,
+            start=1
+        ):
+
+            score = int(
+                row["verified_lines"]
+            )
+
+            if score != previous_score:
+
+                rank = position
+
+            leaderboard.append({
+
+                "rank": rank,
+
+                "user_id": row["user_id"],
+
+                "collection_id": collection_id,
+
+                "lines": score,
+
+                "verified_lines": score,
+
+                "verified_cards": int(
+                    row["verified_cards"]
+                ),
+
+                "first_approval": row[
+                    "first_approval"
+                ],
+
+                "latest_approval": row[
+                    "latest_approval"
+                ]
+            })
+
+            previous_score = score
+
+        return leaderboard
+
+
+# ============================================================
+# PERSONAL VERIFIED STATISTICS
+# ============================================================
+
+def get_personal_statistics(
+    guild_id,
+    collection_id,
+    user_id
+):
+
+    guild_id = str(guild_id)
+    collection_id = str(collection_id)
+    user_id = str(user_id)
+
+    with connect() as conn:
+
+        require_published_collection(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+        verified = conn.execute("""
+            SELECT
+
+                COUNT(*) AS total,
+
+                COUNT(DISTINCT card_id)
+                    AS cards
+
+            FROM bingo_verified_lines
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND user_id = %s
+
+        """, (
+            guild_id,
+            collection_id,
+            user_id
+        )).fetchone()
+
+        requests = conn.execute("""
+            SELECT
+
+                COUNT(*) FILTER (
+                    WHERE status = 'pending'
+                ) AS pending,
+
+                COUNT(*) FILTER (
+                    WHERE status = 'approved'
+                ) AS approved,
+
+                COUNT(*) FILTER (
+                    WHERE status = 'rejected'
+                ) AS rejected
+
+            FROM bingo_verification_requests
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND user_id = %s
+
+        """, (
+            guild_id,
+            collection_id,
+            user_id
+        )).fetchone()
+
+        publications = conn.execute("""
+            SELECT COUNT(*) AS total
+
+            FROM bingo_publications
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND user_id = %s
+            AND status = 'published'
+
+        """, (
+            guild_id,
+            collection_id,
+            user_id
+        )).fetchone()
+
+        history = conn.execute("""
+            SELECT COUNT(*) AS total
+
+            FROM bingo_card_history
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND user_id = %s
+
+        """, (
+            guild_id,
+            collection_id,
+            user_id
+        )).fetchone()
+
+        active = conn.execute("""
+            SELECT *
+            FROM bingo_cards
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND user_id = %s
+
+        """, (
+            guild_id,
+            collection_id,
+            user_id
+        )).fetchone()
+
+        card = attach_verified_lines(
+            conn,
+            guild_id,
+            collection_id,
+            user_id,
+            format_card(active)
+        )
+
+        return {
+
+            "collection_id": collection_id,
+
+            "user_id": user_id,
+
+            "total_verified_lines": int(
+                verified["total"]
+            ),
+
+            "verified_cards": int(
+                verified["cards"]
+            ),
+
+            "pending_requests": int(
+                requests["pending"]
+            ),
+
+            "approved_requests": int(
+                requests["approved"]
+            ),
+
+            "rejected_requests": int(
+                requests["rejected"]
+            ),
+
+            "published_cards": int(
+                publications["total"]
+            ),
+
+            "archived_cards": int(
+                history["total"]
+            ),
+
+            "active_card": card,
+
+            "active_detected_lines": (
+                card["lines"]
+                if card
+                else 0
+            ),
+
+            "active_verified_lines": (
+                card["verified_count"]
+                if card
+                else 0
+            )
+        }
+
+
+# ============================================================
+# PERSONAL LEADERBOARD POSITION
+# ============================================================
+
+def get_personal_rank(
+    guild_id,
+    collection_id,
+    user_id
+):
+
+    user_id = str(user_id)
+
+    leaderboard = get_leaderboard(
+        guild_id,
+        collection_id
+    )
+
+    for entry in leaderboard:
+
+        if entry["user_id"] == user_id:
+
+            return {
+
+                "rank": entry["rank"],
+
+                "verified_lines": entry[
+                    "verified_lines"
+                ],
+
+                "verified_cards": entry[
+                    "verified_cards"
+                ],
+
+                "ranked_members": len(
+                    leaderboard
+                )
+            }
+
+    return {
+
+        "rank": None,
+
+        "verified_lines": 0,
+
+        "verified_cards": 0,
+
+        "ranked_members": len(
+            leaderboard
+        )
+    }
+
 
 
 
