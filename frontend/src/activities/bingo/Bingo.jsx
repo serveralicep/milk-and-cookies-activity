@@ -568,7 +568,7 @@ function toggleSquare(index) {
                     </p>
 
                     <h1 className="bingo-title">
-                        BINGO
+                        RAID BINGO
                     </h1>
 
                     <p className="bingo-subtitle">
@@ -650,7 +650,11 @@ function toggleSquare(index) {
 
                     <>
 
-                        <div className="bingo-letters">
+                        <div className="bingo-board-layout">
+
+                            <div className="bingo-board-panel">
+
+                                <div className="bingo-letters">
 
                             {["B", "I", "N", "G", "O"].map(
                                 letter => (
