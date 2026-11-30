@@ -233,3 +233,109 @@ async def review_verification(
         ) from error
 
     return result
+    
+# ============================================================
+# VERIFICATION LOOKUP MODEL
+# ============================================================
+
+class VerificationLookupRequest(BaseModel):
+
+    guild_id: str
+
+    request_id: UUID
+
+    reviewer_id: str
+
+    channel_id: str
+
+    message_id: str
+
+
+# ============================================================
+# SECURE VERIFICATION REQUEST LOOKUP
+# ============================================================
+
+@router.post("/verification/lookup")
+async def lookup_verification(
+    payload: VerificationLookupRequest
+):
+
+    if not verification_enabled():
+
+        raise HTTPException(
+
+            status_code=503,
+
+            detail="Bingo verification is disabled."
+        )
+
+    guild_id = validate_discord_id(
+        payload.guild_id
+    )
+
+    reviewer_id = validate_discord_id(
+        payload.reviewer_id
+    )
+
+    channel_id = validate_discord_id(
+        payload.channel_id
+    )
+
+    message_id = validate_discord_id(
+        payload.message_id
+    )
+
+    request_id = str(
+        payload.request_id
+    )
+
+
+    # Verify the reviewer's current permissions.
+
+    await require_verification_reviewer(
+
+        guild_id,
+
+        reviewer_id
+    )
+
+
+    # Locate the exact delivered verification message.
+
+    request = await run_in_threadpool(
+
+        db.find_verification_by_message,
+
+        guild_id,
+
+        request_id,
+
+        channel_id,
+
+        message_id
+    )
+
+    if request is None:
+
+        raise HTTPException(
+
+            status_code=404,
+
+            detail="Verification request not found."
+        )
+
+    return {
+
+        "request_id": request["request_id"],
+
+        "collection_id": request["collection_id"],
+
+        "status": request["status"],
+
+        "is_own_request": (
+
+            str(request["user_id"])
+            == reviewer_id
+        )
+    }
+
