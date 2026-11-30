@@ -3545,5 +3545,161 @@ def find_verification_by_message(
         ).fetchone()
 
         return format_verification_request(row) if row else None
+        
+# ============================================================
+# RECONCILE INTERRUPTED VERIFICATION DELIVERY
+# ============================================================
+
+def reconcile_verification_delivery(
+    guild_id,
+    collection_id,
+    request_id,
+    channel_id,
+    message_id
+):
+
+    # IMPORTANT:
+    # The calling service must verify the existing
+    # Discord message before calling this function.
+
+    with connect() as conn:
+
+        request = conn.execute(
+
+            """
+            SELECT *
+
+            FROM bingo_verification_requests
+
+            WHERE guild_id = %s
+
+            AND collection_id = %s
+
+            AND request_id = %s
+
+            AND channel_id = %s
+
+            FOR UPDATE
+            """,
+
+            (
+
+                str(guild_id),
+
+                str(collection_id),
+
+                str(request_id),
+
+                str(channel_id)
+            )
+
+        ).fetchone()
+
+        if request is None:
+
+            return {
+                "status": "not_found"
+            }
+
+        if request["status"] != "pending":
+
+            return {
+                "status": "already_reviewed"
+            }
+
+        if request.get("message_id"):
+
+            if (
+
+                str(request["message_id"])
+                == str(message_id)
+
+                and request["delivery_status"]
+                == "delivered"
+            ):
+
+                return {
+
+                    "status": "already_delivered",
+
+                    "request":
+                        format_verification_request(request)
+                }
+
+            return {
+                "status": "message_conflict"
+            }
+
+        if request["delivery_status"] not in (
+
+            "sending",
+
+            "uncertain"
+        ):
+
+            return {
+                "status": "invalid_delivery_status"
+            }
+
+        recovered = conn.execute(
+
+            """
+            UPDATE bingo_verification_requests
+
+            SET
+                message_id = %s,
+                delivery_status = 'delivered',
+                delivered_at = CURRENT_TIMESTAMP,
+                delivery_error = NULL
+
+            WHERE guild_id = %s
+
+            AND collection_id = %s
+
+            AND request_id = %s
+
+            AND channel_id = %s
+
+            AND status = 'pending'
+
+            AND message_id IS NULL
+
+            AND delivery_status IN (
+                'sending',
+                'uncertain'
+            )
+
+            RETURNING *
+            """,
+
+            (
+
+                str(message_id),
+
+                str(guild_id),
+
+                str(collection_id),
+
+                str(request_id),
+
+                str(channel_id)
+            )
+
+        ).fetchone()
+
+        if recovered is None:
+
+            return {
+                "status": "recovery_conflict"
+            }
+
+        return {
+
+            "status": "recovered",
+
+            "request":
+                format_verification_request(recovered)
+        }
+
 
 
