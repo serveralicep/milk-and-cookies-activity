@@ -852,6 +852,16 @@ async def deliver_verification_request(
                 "request_id": request_id
             }
 
+        
+        buttons_activated = await activate_verification_buttons(
+
+            guild_id,
+
+            collection_id,
+
+            request_id
+        )
+
         return {
 
             "status": "delivered",
@@ -859,6 +869,8 @@ async def deliver_verification_request(
             "request_id": request_id,
 
             "message_id": message_id,
+
+            "buttons_activated": buttons_activated,
 
             "message_url": (
 
