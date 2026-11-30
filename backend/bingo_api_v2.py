@@ -1,1 +1,663 @@
 
+import os
+
+from uuid import UUID
+
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException
+)
+
+from fastapi.security import (
+    HTTPBearer,
+    HTTPAuthorizationCredentials
+)
+
+from pydantic import (
+    BaseModel,
+    Field,
+    StrictBool
+)
+
+from starlette.concurrency import run_in_threadpool
+
+from backend.auth import verify_discord_session
+
+from backend.discord_members import get_member_profiles
+
+from backend import bingo_database_v2 as db
+
+
+router = APIRouter(prefix="/api/bingo/v2")
+
+security = HTTPBearer(auto_error=False)
+
+
+# ============================================================
+# AUTHENTICATED BINGO SESSION
+# ============================================================
+
+async def get_bingo_session(
+
+    credentials: HTTPAuthorizationCredentials = Depends(
+        security
+    ),
+
+    guild_id: str = Header(
+        ...,
+        alias="X-Guild-ID"
+    )
+
+):
+
+    if credentials is None:
+
+        raise HTTPException(
+            status_code=401,
+            detail="Discord authorization is required."
+        )
+
+    user = await verify_discord_session(
+        credentials.credentials,
+        guild_id
+    )
+
+    settings = await run_in_threadpool(
+        db.get_settings,
+        guild_id
+    )
+
+    if not settings.get("hub_channel_id"):
+
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Bingo has not been configured "
+                "in this server."
+            )
+        )
+
+    return {
+        "guild_id": guild_id,
+        "user_id": str(user["id"]),
+        "settings": settings
+    }
+
+
+# ============================================================
+# COLLECTION ACCESS
+# ============================================================
+
+def get_collection_session(
+
+    collection_id: UUID,
+
+    session=Depends(get_bingo_session)
+
+):
+
+    collection = db.get_collection(
+        session["guild_id"],
+        str(collection_id),
+        published_only=True
+    )
+
+    if collection is None:
+
+        raise HTTPException(
+            status_code=404,
+            detail="Bingo collection is not available."
+        )
+
+    return {
+        **session,
+        "collection_id": str(collection_id),
+        "collection": collection
+    }
+
+
+# ============================================================
+# PUBLIC COLLECTION RESPONSE
+# ============================================================
+
+def collection_response(collection):
+
+    config = collection["config"]
+
+    return {
+
+        "collection_id": collection["collection_id"],
+
+        "name": collection["name"],
+
+        "slug": collection["slug"],
+
+        "description": collection["description"],
+
+        "display_order": collection["display_order"],
+
+        "config": {
+
+            "free_space": config.get(
+                "free_space",
+                True
+            ),
+
+            "board_size": config.get(
+                "board_size",
+                5
+            ),
+
+            "theme": config.get(
+                "theme",
+                "ivory_lace"
+            ),
+
+            "completion_symbol": config.get(
+                "completion_symbol",
+                "♥"
+            ),
+
+            "publication_enabled": config.get(
+                "publication_enabled",
+                True
+            ),
+
+            "verification_required": True
+        }
+    }
+
+
+# ============================================================
+# GET AVAILABLE COLLECTIONS
+# ============================================================
+
+@router.get("/collections")
+def retrieve_collections(
+    session=Depends(get_bingo_session)
+):
+
+    collections = db.get_collections(
+        session["guild_id"],
+        published_only=True
+    )
+
+    default = db.get_default_collection(
+        session["guild_id"]
+    )
+
+    return {
+
+        "collections": [
+
+            collection_response(collection)
+
+            for collection in collections
+        ],
+
+        "default_collection_id": (
+
+            default["collection_id"]
+
+            if default
+            else None
+        )
+    }
+
+
+# ============================================================
+# GET INDIVIDUAL COLLECTION
+# ============================================================
+
+@router.get("/collections/{collection_id}")
+def retrieve_collection(
+    session=Depends(get_collection_session)
+):
+
+    return {
+        "collection": collection_response(
+            session["collection"]
+        )
+    }
+
+
+# ============================================================
+# FORMAT PERSONAL CARD RESPONSE
+# ============================================================
+
+def card_response(card, session):
+
+    if card is None:
+
+        return {
+            "card": None
+        }
+
+    config = session["collection"]["config"]
+
+    publication_channel = (
+        config.get("publication_channel_id")
+
+        or session["settings"].get(
+            "publication_channel_id"
+        )
+    )
+
+    verification_channel = (
+        config.get("verification_channel_id")
+
+        or session["settings"].get(
+            "verification_channel_id"
+        )
+    )
+
+    publication_enabled = (
+        os.environ.get(
+            "BINGO_PUBLICATION_ENABLED",
+            "false"
+        ).strip().lower() == "true"
+    )
+
+    verification_enabled = (
+        os.environ.get(
+            "BINGO_VERIFICATION_ENABLED",
+            "false"
+        ).strip().lower() == "true"
+    )
+
+    detected = set(
+        card.get("detected_lines", [])
+    )
+
+    verified = set(
+        card.get("verified_lines", [])
+    )
+
+    return {
+
+        "card": {
+
+            **card,
+
+            "collection_name":
+                session["collection"]["name"],
+
+            "can_publish": bool(
+
+                publication_enabled
+
+                and config.get(
+                    "publication_enabled",
+                    True
+                )
+
+                and publication_channel
+            ),
+
+            "can_request_verification": bool(
+
+                verification_enabled
+
+                and verification_channel
+
+                and (detected - verified)
+            ),
+
+            "unverified_count": len(
+                detected - verified
+            )
+        }
+    }
+
+
+# ============================================================
+# REQUEST MODELS
+# ============================================================
+
+class CardRequest(BaseModel):
+
+    card_id: UUID
+
+
+class SquareRequest(BaseModel):
+
+    card_id: UUID
+
+    index: int = Field(
+        ge=0,
+        le=24,
+        strict=True
+    )
+
+    completed: StrictBool
+
+
+# ============================================================
+# GET PERSONAL CARD
+# ============================================================
+
+@router.get(
+    "/collections/{collection_id}/card"
+)
+def retrieve_card(
+    session=Depends(get_collection_session)
+):
+
+    card = db.get_card(
+        session["guild_id"],
+        session["collection_id"],
+        session["user_id"]
+    )
+
+    return card_response(
+        card,
+        session
+    )
+
+
+# ============================================================
+# GENERATE PERSONAL CARD
+# ============================================================
+
+@router.post(
+    "/collections/{collection_id}/card"
+)
+def generate_card(
+    session=Depends(get_collection_session)
+):
+
+    try:
+
+        card = db.create_card(
+            session["guild_id"],
+            session["collection_id"],
+            session["user_id"]
+        )
+
+    except ValueError as error:
+
+        raise HTTPException(
+            status_code=409,
+            detail=str(error)
+        )
+
+    return card_response(
+        card,
+        session
+    )
+
+
+# ============================================================
+# REGENERATE PERSONAL CARD
+# ============================================================
+
+@router.post(
+    "/collections/{collection_id}/card/regenerate"
+)
+def regenerate_personal_card(
+
+    request: CardRequest,
+
+    session=Depends(get_collection_session)
+
+):
+
+    try:
+
+        card = db.regenerate_card(
+
+            session["guild_id"],
+
+            session["collection_id"],
+
+            session["user_id"],
+
+            expected_card_id=str(
+                request.card_id
+            )
+        )
+
+    except ValueError as error:
+
+        raise HTTPException(
+            status_code=409,
+            detail=str(error)
+        )
+
+    return card_response(
+        card,
+        session
+    )
+
+
+# ============================================================
+# UPDATE PERSONAL CARD SQUARE
+# ============================================================
+
+@router.post(
+    "/collections/{collection_id}/square"
+)
+def update_square(
+
+    request: SquareRequest,
+
+    session=Depends(get_collection_session)
+
+):
+
+    try:
+
+        card = db.set_square_completion(
+
+            session["guild_id"],
+
+            session["collection_id"],
+
+            session["user_id"],
+
+            request.index,
+
+            request.completed,
+
+            expected_card_id=str(
+                request.card_id
+            )
+        )
+
+    except ValueError as error:
+
+        raise HTTPException(
+            status_code=409,
+            detail=str(error)
+        )
+
+    return card_response(
+        card,
+        session
+    )
+
+
+# ============================================================
+# VERIFIED COLLECTION LEADERBOARD
+# ============================================================
+
+@router.get(
+    "/collections/{collection_id}/leaderboard"
+)
+async def retrieve_leaderboard(
+    session=Depends(get_collection_session)
+):
+
+    guild_id = session["guild_id"]
+
+    collection_id = session["collection_id"]
+
+    try:
+
+        entries = await run_in_threadpool(
+
+            db.get_leaderboard,
+
+            guild_id,
+
+            collection_id
+        )
+
+    except ValueError as error:
+
+        raise HTTPException(
+            status_code=409,
+            detail=str(error)
+        )
+
+    profiles = {}
+
+    if entries:
+
+        profiles = await get_member_profiles(
+
+            guild_id,
+
+            [
+                entry["user_id"]
+                for entry in entries
+            ]
+        )
+
+    leaderboard = []
+
+    for entry in entries:
+
+        user_id = entry["user_id"]
+
+        profile = profiles.get(
+            user_id,
+            {}
+        )
+
+        leaderboard.append({
+
+            **entry,
+
+            "display_name": profile.get(
+                "display_name"
+            ),
+
+            "avatar_url": profile.get(
+                "avatar_url"
+            ),
+
+            "is_you": (
+                user_id == session["user_id"]
+            )
+        })
+
+    return {
+
+        "collection_id": collection_id,
+
+        "collection_name":
+            session["collection"]["name"],
+
+        "leaderboard": leaderboard
+    }
+
+
+# ============================================================
+# PERSONAL COLLECTION STATISTICS
+# ============================================================
+
+@router.get(
+    "/collections/{collection_id}/statistics"
+)
+def retrieve_statistics(
+    session=Depends(get_collection_session)
+):
+
+    try:
+
+        statistics = db.get_personal_statistics(
+
+            session["guild_id"],
+
+            session["collection_id"],
+
+            session["user_id"]
+        )
+
+        rank = db.get_personal_rank(
+
+            session["guild_id"],
+
+            session["collection_id"],
+
+            session["user_id"]
+        )
+
+    except ValueError as error:
+
+        raise HTTPException(
+            status_code=409,
+            detail=str(error)
+        )
+
+    return {
+
+        "statistics": statistics,
+
+        "ranking": rank
+    }
+
+
+# ============================================================
+# PERSONAL PUBLICATION HISTORY
+# ============================================================
+
+@router.get(
+    "/collections/{collection_id}/publications"
+)
+def retrieve_publications(
+    session=Depends(get_collection_session)
+):
+
+    publications = db.get_publication_history(
+
+        session["guild_id"],
+
+        session["collection_id"],
+
+        session["user_id"]
+    )
+
+    return {
+        "publications": publications
+    }
+
+
+# ============================================================
+# PERSONAL VERIFICATION HISTORY
+# ============================================================
+
+@router.get(
+    "/collections/{collection_id}/verifications"
+)
+def retrieve_verifications(
+    session=Depends(get_collection_session)
+):
+
+    requests = db.get_personal_verifications(
+
+        session["guild_id"],
+
+        session["collection_id"],
+
+        session["user_id"]
+    )
+
+    return {
+
+        "verifications": requests
+    }
+
