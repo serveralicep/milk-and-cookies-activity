@@ -992,7 +992,7 @@ async def publish_card(
 
                     result.get(
                         "retry_after",
-                        30
+                        60
                     )
                 )
             }
