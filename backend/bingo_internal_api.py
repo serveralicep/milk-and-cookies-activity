@@ -25,26 +25,26 @@ async def authorize(payload):
     if not verification_enabled():
         raise HTTPException(503, 'Bingo verification is disabled.')
     guild, reviewer, channel, message = map(validate_discord_id, (payload.guild_id, payload.reviewer_id, payload.channel_id, payload.message_id))
-    await require_verification_reviewer(guild, reviewer)
-    return guild, reviewer, channel, message
+    permissions = await require_verification_reviewer(guild, reviewer)
+    return guild, reviewer, channel, message, permissions.get("is_owner") is True
 
 @router.post('/verification/lookup')
 async def lookup_verification(payload: VerificationLookupRequest):
-    guild, reviewer, channel, message = await authorize(payload)
+    guild, reviewer, channel, message, is_owner = await authorize(payload)
     request = await run_in_threadpool(db.find_verification_by_message, guild, str(payload.request_id), channel, message)
     if request is None:
         raise HTTPException(404, 'Verification request not found.')
-    return dict(request_id=request['request_id'], collection_id=request['collection_id'], status=request['status'], reviewer_id=request.get('reviewer_id'), is_own_request=str(request['user_id']) == reviewer)
+    return dict(request_id=request['request_id'], collection_id=request['collection_id'], status=request['status'], reviewer_id=request.get('reviewer_id'), is_own_request=str(request['user_id']) == reviewer, reviewer_is_owner=is_owner)
 
 @router.post('/verification/review')
 async def review_verification(payload: VerificationReviewRequest):
-    guild, reviewer, channel, message = await authorize(payload)
+    guild, reviewer, channel, message, is_owner = await authorize(payload)
     request = await run_in_threadpool(db.find_verification_by_message, guild, str(payload.request_id), channel, message)
     if not request or request['collection_id'] != str(payload.collection_id):
         raise HTTPException(404, 'Verification request not found.')
-    if payload.approved and str(request['user_id']) == reviewer:
+    if payload.approved and str(request['user_id']) == reviewer and not is_owner:
         raise HTTPException(403, 'You cannot approve your own request.')
     try:
-        return await run_in_threadpool(db.review_verification_request, guild, str(payload.collection_id), str(payload.request_id), reviewer, payload.approved, payload.review_note, channel_id=channel, message_id=message)
+        return await run_in_threadpool(db.review_verification_request, guild, str(payload.collection_id), str(payload.request_id), reviewer, payload.approved, payload.review_note, channel_id=channel, message_id=message, reviewer_is_owner=is_owner)
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
