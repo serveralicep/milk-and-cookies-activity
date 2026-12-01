@@ -160,7 +160,7 @@ export async function apiRequest(
 
             // Never automatically repeat a publication.
 
-            if (path === "/api/bingo/publish") {
+            if (method !== "GET") {
 
                 throw new Error(
                     "Discord authorization has been restored. " +
