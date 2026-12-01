@@ -35,7 +35,8 @@ def render_bingo_card(
     card,
     username,
     collection_name,
-    verified_count=0
+    verified_count=0,
+    show_verified=True
 ):
 
     width = 1100
@@ -397,8 +398,7 @@ def render_bingo_card(
 
         (
             f"{detected_count}/12 Detected Bingos"
-            f"   |   "
-            f"{verified_count}/12 Verified Bingos"
+            + (f"   |   {verified_count}/12 Verified Bingos" if show_verified else "")
         ),
 
         font=font(25),
