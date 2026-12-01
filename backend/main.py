@@ -47,6 +47,8 @@ async def health_check():
 app.include_router(auth_router)
 app.include_router(bingo_router)
 app.include_router(studio_router)
+from backend.bingo_hub_api import router as hub_router
+app.include_router(hub_router)
 
 # ============================================================
 # DATABASE INITIALIZATION
