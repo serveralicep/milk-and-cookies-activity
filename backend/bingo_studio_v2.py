@@ -244,6 +244,8 @@ async def update_global_settings(payload: GlobalChannels, session=Depends(studio
 
 # Verification history and owner-only revocation. Original review is immutable.
 from fastapi import Query
+import asyncio
+from backend.discord_members import get_member_profiles
 
 class RevocationBody(StudioModel):
     reason: StrictStr = Field(min_length=1, max_length=500)
@@ -270,7 +272,17 @@ async def verification_history(collection_id: UUID, offset: int = Query(0, ge=0,
     await collection_for(session, collection_id)
     auth = await require_verification_reviewer(session['guild_id'], session['user_id'])
     rows = await run_in_threadpool(verification_history_rows, session['guild_id'], str(collection_id), offset)
-    return dict(requests=rows[:50], has_more=len(rows)>50, can_revoke=auth['is_owner'] is True)
+    page = rows[:50]
+    ids = list(dict.fromkeys(str(r[k]) for r in page for k in ('user_id', 'reviewer_id', 'revoked_by') if r.get(k)))
+    try:
+        profiles = await asyncio.wait_for(get_member_profiles(session['guild_id'], ids), timeout=8)
+    except Exception:
+        logger.warning('Verification history profile lookup unavailable')
+        profiles = {}
+    for r in page:
+        for key, target in [('user_id', 'member'), ('reviewer_id', 'reviewer'), ('revoked_by', 'revoker')]:
+            r[target] = profiles.get(str(r.get(key)))
+    return dict(requests=page, has_more=len(rows)>50, can_revoke=auth['is_owner'] is True)
 
 
 def revoke_approved_request(guild, collection, request_id, owner, reason):
