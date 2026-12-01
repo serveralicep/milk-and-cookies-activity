@@ -232,7 +232,8 @@ async def publish_bingo_card(
 
                 collection_name,
 
-                verified_count
+                verified_count,
+                False
             )
 
 
@@ -264,17 +265,6 @@ async def publish_bingo_card(
 
                         "value": (
                             f"{detected_count}/12"
-                        ),
-
-                        "inline": True
-                    },
-
-                    {
-
-                        "name": "Verified Bingos",
-
-                        "value": (
-                            f"{verified_count}/12"
                         ),
 
                         "inline": True
