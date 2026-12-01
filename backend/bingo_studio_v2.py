@@ -1,4 +1,5 @@
 import logging
+from backend.bingo_notifications import notify_review
 from datetime import datetime, timezone, timedelta
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
@@ -305,7 +306,7 @@ def revoke_approved_request(guild, collection, request_id, owner, reason):
             revoked_by=%s, revocation_reason=%s, revoked_line_count=%s
             WHERE guild_id=%s AND collection_id=%s AND request_id=%s''',
             (owner, reason, removed, guild, collection, request_id))
-        return dict(status='revoked', removed_lines=removed)
+        return dict(status='revoked', removed_lines=removed, user_id=str(row['user_id']))
 
 
 @router.post('/collections/{collection_id}/verification/{request_id}/revoke')
@@ -316,4 +317,7 @@ async def revoke_verification(collection_id: UUID, request_id: UUID, payload: Re
     reason = payload.reason.strip()
     if not reason:
         raise HTTPException(422, 'A revocation reason is required.')
-    return await run_in_threadpool(revoke_approved_request, session['guild_id'], str(collection_id), str(request_id), session['user_id'], reason)
+    result = await run_in_threadpool(revoke_approved_request, session['guild_id'], str(collection_id), str(request_id), session['user_id'], reason)
+    if result.get('status') == 'revoked':
+        await notify_review(session['guild_id'], str(collection_id), result['user_id'], session['user_id'], 'revoked', result['removed_lines'], reason, str(request_id))
+    return result
