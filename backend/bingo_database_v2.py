@@ -2691,6 +2691,14 @@ def review_verification_request(
         if not request.get("buttons_activated"):
             raise ValueError("Verification buttons are not ready.")
 
+        # Activation and review must not overlap. Do not wait while holding row locks.
+        activation_lock = conn.execute(
+            "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS acquired",
+            (f"bingo_activation:{guild_id}:{collection_id}:{request_id}",)
+        ).fetchone()
+        if not activation_lock["acquired"]:
+            raise ValueError("Verification is being prepared. Please try again.")
+
         # Prevent self-approval.
 
         if (
