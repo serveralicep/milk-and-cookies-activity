@@ -1105,14 +1105,10 @@ def matches_verification_message(
     ):
         return False
 
-    expected_footer = f"Milk and Cookies • Verification {request_id}"
-    attachment_match = any(a.get("filename") == f"verification-{request_id}.png" for a in message.get("attachments", []))
-    if not attachment_match and not any(
-        embed.get("footer", {}).get("text") == expected_footer
-        for embed in message.get("embeds", [])
-    ):
-        return False
-
+    # Discord may normalize attachment filenames. The exact pair of
+    # request-specific component IDs is the stable identity marker.
+    # Author/channel checks above and stored message ID checks in activation
+    # remain mandatory; recovery also rejects multiple matching messages.
     rows = message.get("components", [])
     if len(rows) != 1 or rows[0].get("type") != 1:
         return False
@@ -1120,9 +1116,9 @@ def matches_verification_message(
     if len(buttons) != 2 or any(b.get("type") != 2 for b in buttons):
         return False
 
-    return {b.get("custom_id") for b in buttons} == {
-        f"bingo_verify:approve:{request_id}",
-        f"bingo_verify:reject:{request_id}"
+    return {(b.get("custom_id"), b.get("label"), b.get("style")) for b in buttons} == {
+        (f"bingo_verify:approve:{request_id}", "Approve", 3),
+        (f"bingo_verify:reject:{request_id}", "Reject", 4)
     }
 
 
