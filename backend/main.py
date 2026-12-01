@@ -1,5 +1,6 @@
 
 from pathlib import Path
+import os
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
@@ -45,10 +46,20 @@ async def health_check():
 # ============================================================
 
 app.include_router(auth_router)
-app.include_router(bingo_router)
-app.include_router(studio_router)
+if os.getenv("BINGO_SCHEMA_V2_ENABLED", "false").lower() != "true":
+    app.include_router(bingo_router)
+    app.include_router(studio_router)
 from backend.bingo_hub_api import router as hub_router
 app.include_router(hub_router)
+
+# Register V2 only after the coordinated schema migration.
+if os.getenv("BINGO_SCHEMA_V2_ENABLED", "false").lower() == "true":
+    from backend.bingo_api_v2 import router as member_v2_router
+    from backend.bingo_studio_v2 import router as studio_v2_router
+    from backend.bingo_internal_api import router as internal_v2_router
+    app.include_router(member_v2_router)
+    app.include_router(studio_v2_router)
+    app.include_router(internal_v2_router)
 
 # ============================================================
 # DATABASE INITIALIZATION
@@ -59,6 +70,10 @@ app.include_router(hub_router)
 def initialize_database():
 
     print("[DATABASE] Initializing Bingo database...", flush=True)
+
+    if os.getenv("BINGO_SCHEMA_V2_ENABLED", "false").lower() == "true":
+        print("[DATABASE] V2 schema must already be migrated.", flush=True)
+        return
 
     init_bingo_db()
 
