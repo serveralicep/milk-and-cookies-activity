@@ -1,3 +1,4 @@
+import MemberBingo from './activities/bingo/MemberBingo.jsx';
 import React, {useState,useEffect} from 'react';
 import Bingo from './activities/bingo/Bingo.jsx';
 import Leaderboard from './activities/bingo/Leaderboard.jsx';
@@ -7,5 +8,5 @@ export default function App(){
  const [screen,setScreen]=useState('bingo');
  const [canManage,setCanManage]=useState(false);
  useEffect(()=>{let active=true; studioAPI.access().then(r=>{if(active)setCanManage(r.is_admin===true)}).catch(()=>{if(active)setCanManage(false)}); return ()=>{active=false}},[]);
- return <main className="activity-app">{screen==='leaderboard'?<Leaderboard onBack={()=>setScreen('bingo')}/>:screen==='studio'&&canManage?<Studio onBack={()=>setScreen('bingo')}/>:<Bingo canManage={canManage} onStudio={()=>setScreen('studio')} onLeaderboard={()=>setScreen('leaderboard')}/>}</main>;
+ return <main className="activity-app">{import.meta.env.VITE_BINGO_V2_ENABLED === "true" && screen !== "studio" ? <MemberBingo canManage={canManage} onStudio={()=>setScreen("studio")}/> : <>{screen==='leaderboard'?<Leaderboard onBack={()=>setScreen('bingo')}/>:screen==='studio'&&canManage?<Studio onBack={()=>setScreen('bingo')}/>:<Bingo canManage={canManage} onStudio={()=>setScreen('studio')} onLeaderboard={()=>setScreen('leaderboard')}/>}</>}</main>;
 }
