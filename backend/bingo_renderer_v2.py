@@ -197,8 +197,8 @@ def render_bingo_card(
                 (x, y, x + 30, y + 25),
                 start=0,
                 end=180,
-                fill="#BDB8B5",
-                width=2
+                fill=border,
+                width=1
             )
 
             draw.ellipse(
@@ -341,22 +341,50 @@ def render_bingo_card(
 
             max_width=cell_width - 24,
 
-            max_height=cell_height - 20,
+            max_height=110,
 
-            largest=34,
+            largest=24,
 
             smallest=12
         )
 
-        if is_completed:
-            draw.text((x + cell_width // 2, y + cell_height // 2),
-                      "♥", font=font(126), fill="#BDB8BC", anchor="mm")
-
         draw.multiline_text(
-            (x + cell_width // 2, y + cell_height // 2),
-            wrapped, font=selected_font, fill=dark,
-            anchor="mm", align="center", spacing=4
+
+            (
+                x + cell_width // 2,
+                y + 70
+            ),
+
+            wrapped,
+
+            font=selected_font,
+
+            fill=dark,
+
+            anchor="mm",
+
+            align="center",
+
+            spacing=4
         )
+
+        if is_completed:
+
+            draw.text(
+
+                (
+                    x + cell_width - 20,
+                    y + cell_height - 19
+                ),
+
+                "♥",
+
+                font=font(23),
+
+                fill=muted,
+
+                anchor="mm"
+            )
 
 
     # ========================================================
