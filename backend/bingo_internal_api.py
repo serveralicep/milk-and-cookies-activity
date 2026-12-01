@@ -1,4 +1,5 @@
 from uuid import UUID
+from backend.bingo_notifications import notify_review
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, StrictBool, Field
 from starlette.concurrency import run_in_threadpool
@@ -45,6 +46,10 @@ async def review_verification(payload: VerificationReviewRequest):
     if payload.approved and str(request['user_id']) == reviewer and not is_owner:
         raise HTTPException(403, 'You cannot approve your own request.')
     try:
-        return await run_in_threadpool(db.review_verification_request, guild, str(payload.collection_id), str(payload.request_id), reviewer, payload.approved, payload.review_note, channel_id=channel, message_id=message, reviewer_is_owner=is_owner)
+        result = await run_in_threadpool(db.review_verification_request, guild, str(payload.collection_id), str(payload.request_id), reviewer, payload.approved, payload.review_note, channel_id=channel, message_id=message, reviewer_is_owner=is_owner)
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
+
+    if result.get('status') in ('approved', 'rejected'):
+        await notify_review(guild, str(payload.collection_id), str(request['user_id']), reviewer, result['status'], result.get('awarded_lines', 0) if payload.approved else len(request['requested_lines']), payload.review_note, str(payload.request_id))
+    return result
