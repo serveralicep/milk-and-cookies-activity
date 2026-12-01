@@ -2611,7 +2611,7 @@ def review_verification_request(
     reviewer_id,
     approved,
     review_note="",
-    *, channel_id, message_id
+    *, channel_id, message_id, reviewer_is_owner=False
 ):
 
     # IMPORTANT:
@@ -2699,11 +2699,12 @@ def review_verification_request(
         if not activation_lock["acquired"]:
             raise ValueError("Verification is being prepared. Please try again.")
 
-        # Prevent self-approval.
+        # Prevent self-approval except for the freshly authenticated server owner.
 
         if (
             approved
             and request["user_id"] == reviewer_id
+            and reviewer_is_owner is not True
         ):
 
             raise ValueError(
