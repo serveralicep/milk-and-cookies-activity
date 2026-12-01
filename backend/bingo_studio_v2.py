@@ -78,3 +78,166 @@ async def recover_publication_route(collection_id: UUID, publication_id: UUID, s
     result = await recover_publication(session['guild_id'], str(collection_id), str(publication_id))
     logger.info('Publication recovery admin=%s publication=%s result=%s', session['user_id'], publication_id, result.get('status'))
     return result
+
+# Collection management (all routes require fresh administrator authorization).
+import os
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
+from backend.bingo_reviewer_auth import validate_discord_id
+from backend.bingo_verification_v2 import validate_verification_channel
+
+class StudioModel(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+class CollectionDetails(StudioModel):
+    name: StrictStr = Field(min_length=1, max_length=60)
+    description: StrictStr = Field(default='', max_length=500)
+
+class PublicationState(StudioModel):
+    is_published: StrictBool
+
+class HubVisibility(StudioModel):
+    show_on_hub: StrictBool
+
+class DisplayOrder(StudioModel):
+    display_order: int = Field(strict=True, ge=0, le=10000)
+
+class Challenge(StudioModel):
+    text: StrictStr = Field(min_length=1, max_length=80)
+
+class ChallengeBatch(StudioModel):
+    challenges: list[Challenge] = Field(min_length=1, max_length=100)
+
+class CollectionSettings(StudioModel):
+    free_space: StrictBool | None = None
+    board_size: int | None = Field(default=None, strict=True, ge=5, le=5)
+    theme: StrictStr | None = Field(default=None, min_length=1, max_length=60)
+    completion_symbol: StrictStr | None = Field(default=None, min_length=1, max_length=16)
+    publication_enabled: StrictBool | None = None
+    verification_required: StrictBool | None = None
+    publication_channel_id: StrictStr | None = None
+    verification_channel_id: StrictStr | None = None
+
+class GlobalChannels(StudioModel):
+    publication_channel_id: StrictStr | None = None
+    verification_channel_id: StrictStr | None = None
+
+async def db_call(fn, *args):
+    try:
+        return await run_in_threadpool(fn, *args)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+async def validate_channels(guild_id, changes):
+    token = os.environ.get('DISCORD_TOKEN')
+    for key in ('publication_channel_id', 'verification_channel_id'):
+        value = changes.get(key)
+        if value is None:
+            continue
+        channel_id = validate_discord_id(value)
+        if not token:
+            raise HTTPException(503, 'Channel validation unavailable.')
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                if key == 'verification_channel_id':
+                    result = await validate_verification_channel(client, guild_id, channel_id, token)
+                    if result['status'] != 'valid':
+                        raise HTTPException(409, 'Select a private administrator verification channel.')
+                else:
+                    response = await client.get(f'https://discord.com/api/v10/channels/{channel_id}', headers={'Authorization': f'Bot {token}'})
+                    response.raise_for_status()
+                    channel = response.json()
+                    if str(channel.get('guild_id')) != guild_id or channel.get('type') != 0:
+                        raise HTTPException(409, 'Select a text channel in this server.')
+        except httpx.HTTPError as exc:
+            raise HTTPException(503, 'Unable to validate Discord channel.') from exc
+        changes[key] = channel_id
+    return changes
+
+@router.get('/collections')
+async def list_collections(session=Depends(studio_v2_admin)):
+    return {'collections': await db_call(db.get_collections, session['guild_id'], False)}
+
+@router.post('/collections', status_code=201)
+async def create_collection(payload: CollectionDetails, session=Depends(studio_v2_admin)):
+    return {'collection': await db_call(db.create_collection, session['guild_id'], payload.name, payload.description)}
+
+@router.get('/collections/{collection_id}')
+async def get_collection(collection_id: UUID, session=Depends(studio_v2_admin)):
+    collection = await collection_for(session, collection_id)
+    challenges = await db_call(db.get_challenges, session['guild_id'], str(collection_id))
+    return {'collection': collection, 'challenge_count': len(challenges), 'required_challenges': db.required_challenges(collection)}
+
+@router.put('/collections/{collection_id}')
+async def edit_collection(collection_id: UUID, payload: CollectionDetails, session=Depends(studio_v2_admin)):
+    await collection_for(session, collection_id)
+    return {'collection': await db_call(db.update_collection_details, session['guild_id'], str(collection_id), payload.name, payload.description)}
+
+@router.put('/collections/{collection_id}/published')
+async def publish_collection(collection_id: UUID, payload: PublicationState, session=Depends(studio_v2_admin)):
+    await collection_for(session, collection_id)
+    return {'collection': await db_call(db.set_collection_published, session['guild_id'], str(collection_id), payload.is_published), 'hub_sync_pending': True}
+
+@router.put('/collections/{collection_id}/hub-visibility')
+async def hub_visibility(collection_id: UUID, payload: HubVisibility, session=Depends(studio_v2_admin)):
+    await collection_for(session, collection_id)
+    return {'collection': await db_call(db.set_collection_hub_visibility, session['guild_id'], str(collection_id), payload.show_on_hub), 'hub_sync_pending': True}
+
+@router.put('/collections/{collection_id}/display-order')
+async def display_order(collection_id: UUID, payload: DisplayOrder, session=Depends(studio_v2_admin)):
+    await collection_for(session, collection_id)
+    return {'collection': await db_call(db.set_collection_display_order, session['guild_id'], str(collection_id), payload.display_order), 'hub_sync_pending': True}
+
+@router.get('/collections/{collection_id}/challenges')
+async def challenges(collection_id: UUID, session=Depends(studio_v2_admin)):
+    collection = await collection_for(session, collection_id)
+    items = await db_call(db.get_challenges, session['guild_id'], str(collection_id))
+    return {'challenges': items, 'free_space': collection['config']['free_space'], 'required_challenges': db.required_challenges(collection)}
+
+@router.post('/collections/{collection_id}/challenges')
+async def add_challenges(collection_id: UUID, payload: ChallengeBatch, session=Depends(studio_v2_admin)):
+    await collection_for(session, collection_id)
+    return {'added': await db_call(db.add_challenges, session['guild_id'], str(collection_id), [item.text for item in payload.challenges])}
+
+@router.put('/collections/{collection_id}/challenges/{challenge_id}')
+async def edit_challenge(collection_id: UUID, challenge_id: int, payload: Challenge, session=Depends(studio_v2_admin)):
+    await collection_for(session, collection_id)
+    if not 0 < challenge_id < 2**63:
+        raise HTTPException(400, 'Invalid challenge ID.')
+    if not await db_call(db.edit_challenge, session['guild_id'], str(collection_id), challenge_id, payload.text):
+        raise HTTPException(404, 'Challenge not found.')
+    return {'updated': True}
+
+@router.delete('/collections/{collection_id}/challenges/{challenge_id}')
+async def delete_challenge(collection_id: UUID, challenge_id: int, session=Depends(studio_v2_admin)):
+    await collection_for(session, collection_id)
+    if not 0 < challenge_id < 2**63:
+        raise HTTPException(400, 'Invalid challenge ID.')
+    if not await db_call(db.delete_challenge, session['guild_id'], str(collection_id), challenge_id):
+        raise HTTPException(404, 'Challenge not found.')
+    return {'deleted': True}
+
+@router.get('/collections/{collection_id}/preview')
+async def preview(collection_id: UUID, session=Depends(studio_v2_admin)):
+    collection = await collection_for(session, collection_id)
+    board = await db_call(db.generate_board, session['guild_id'], str(collection_id))
+    return {'preview': board, 'collection': collection}
+
+@router.patch('/collections/{collection_id}/settings')
+async def settings(collection_id: UUID, payload: CollectionSettings, session=Depends(studio_v2_admin)):
+    await collection_for(session, collection_id)
+    changes = payload.model_dump(exclude_unset=True)
+    changes = await db_call(db.validate_collection_settings, changes)
+    await validate_channels(session['guild_id'], changes)
+    return {'collection': await db_call(db.update_collection_settings, session['guild_id'], str(collection_id), changes)}
+
+@router.get('/settings')
+async def global_settings(session=Depends(studio_v2_admin)):
+    config = await db_call(db.get_settings, session['guild_id'])
+    return {'settings': {key: config.get(key) for key in ('hub_channel_id', 'publication_channel_id', 'verification_channel_id')}}
+
+@router.patch('/settings')
+async def update_global_settings(payload: GlobalChannels, session=Depends(studio_v2_admin)):
+    changes = await validate_channels(session['guild_id'], payload.model_dump(exclude_unset=True))
+    config = await db_call(db.update_settings, session['guild_id'], changes)
+    return {'settings': {key: config.get(key) for key in ('hub_channel_id', 'publication_channel_id', 'verification_channel_id')}}
