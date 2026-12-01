@@ -276,6 +276,25 @@ def card_response(card, session):
     verified = set(
         card.get("verified_lines", [])
     )
+    
+    pending = set(
+
+        db.get_pending_verification_lines(
+
+            session["guild_id"],
+
+            session["collection_id"],
+
+            session["user_id"],
+
+            card["card_id"]
+        )
+    )
+
+    pending = pending - verified
+
+    eligible = detected - verified - pending
+
 
     return {
 
@@ -298,18 +317,43 @@ def card_response(card, session):
                 and publication_channel
             ),
 
+            
             "can_request_verification": bool(
 
                 verification_enabled
 
                 and verification_channel
 
-                and (detected - verified)
+                and eligible
             ),
 
             "unverified_count": len(
                 detected - verified
+            ),
+
+            "pending_lines": sorted(
+                pending
+            ),
+
+            "pending_count": len(
+                pending
+            ),
+
+            "eligible_lines": sorted(
+                eligible
+            ),
+
+            "eligible_count": len(
+                eligible
+            ),
+
+            "verification_available": bool(
+
+                verification_enabled
+
+                and verification_channel
             )
+
         }
     }
 
