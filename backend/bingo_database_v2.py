@@ -2610,7 +2610,8 @@ def review_verification_request(
     request_id,
     reviewer_id,
     approved,
-    review_note=""
+    review_note="",
+    *, channel_id, message_id
 ):
 
     # IMPORTANT:
@@ -2672,6 +2673,11 @@ def review_verification_request(
                 "Verification request not found."
             )
 
+        if (request.get("delivery_status") != "delivered"
+            or str(request.get("channel_id")) != str(channel_id)
+            or str(request.get("message_id")) != str(message_id)):
+            raise ValueError("Invalid verification message binding.")
+
         if request["status"] != "pending":
 
             return {
@@ -2681,6 +2687,9 @@ def review_verification_request(
                     request
                 )
             }
+
+        if not request.get("buttons_activated"):
+            raise ValueError("Verification buttons are not ready.")
 
         # Prevent self-approval.
 
@@ -4182,4 +4191,9 @@ def get_publication_recovery_queue(
 
         return publications
 
-
+def snapshot_verified_count(guild_id, collection_id, user_id, card_id, completed):
+    with connect() as conn:
+        rows = conn.execute("""SELECT line_index FROM bingo_verified_lines
+            WHERE guild_id=%s AND collection_id=%s AND user_id=%s AND card_id=%s""",
+            (str(guild_id), str(collection_id), str(user_id), str(card_id))).fetchall()
+        return len({r['line_index'] for r in rows} & set(get_bingo_lines(completed)))
