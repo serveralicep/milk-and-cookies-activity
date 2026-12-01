@@ -1825,6 +1825,12 @@ def reserve_publication(
 
     with connect() as conn:
 
+        # Serialize publication reservations per server and member.
+        conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (f"bingo_publication:{guild_id}:{user_id}",)
+        )
+
         collection = require_published_collection(
             conn,
             guild_id,
@@ -1897,7 +1903,6 @@ def reserve_publication(
             FROM bingo_publications
 
             WHERE guild_id = %s
-            AND collection_id = %s
             AND user_id = %s
 
             AND status IN (
@@ -1909,7 +1914,6 @@ def reserve_publication(
 
         """, (
             guild_id,
-            collection_id,
             user_id
         )).fetchone()
 
@@ -1931,82 +1935,25 @@ def reserve_publication(
             & set(card["detected_lines"])
         )
 
-        # Prevent repeatedly publishing
-        # an identical progress snapshot.
-
-        existing = conn.execute("""
-            SELECT publication_id, message_id
-            FROM bingo_publications
-
-            WHERE guild_id = %s
-            AND collection_id = %s
-            AND user_id = %s
-            AND card_id = %s
-            AND channel_id = %s
-
-            AND board_snapshot = %s
-            AND completed_snapshot = %s
-            AND verified_lines_snapshot = %s
-            AND collection_name_snapshot = %s
-
-            AND status = 'published'
-
-            ORDER BY created_at DESC
-
-            LIMIT 1
-
-        """, (
-            guild_id,
-            collection_id,
-            user_id,
-            card_id,
-            channel_id,
-            Jsonb(card["board"]),
-            Jsonb(card["completed"]),
-            verified_count,
-            collection["name"]
-        )).fetchone()
-
-        if existing:
-
-            return {
-                "status": "already_published",
-
-                "publication_id": str(
-                    existing["publication_id"]
-                ),
-
-                "message_id": existing["message_id"]
-            }
-
-        # Short cooldown to prevent channel spam.
-
+        # Enforce a 60-second cooldown across all collections.
+        # Successful publication confirmation starts the cooldown.
         recent = conn.execute("""
-            SELECT publication_id
+            SELECT GREATEST(0, CEIL(EXTRACT(EPOCH FROM (
+                MAX(updated_at) + INTERVAL '60 seconds'
+                - clock_timestamp()
+            ))))::integer AS retry_after
             FROM bingo_publications
-
             WHERE guild_id = %s
-            AND collection_id = %s
             AND user_id = %s
             AND status = 'published'
+        """, (guild_id, user_id)).fetchone()
 
-            AND updated_at >
-                CURRENT_TIMESTAMP
-                - INTERVAL '30 seconds'
+        retry_after = int(recent["retry_after"] or 0)
 
-            LIMIT 1
-
-        """, (
-            guild_id,
-            collection_id,
-            user_id
-        )).fetchone()
-
-        if recent:
-
+        if retry_after > 0:
             return {
                 "status": "cooldown",
-                "retry_after": 30
+                "retry_after": retry_after
             }
 
         # Create an independent publication record.
@@ -4003,8 +3950,3 @@ def get_pending_verification_lines(
                     pending_lines.add(line)
 
         return sorted(pending_lines)
-
-
-
-
-
