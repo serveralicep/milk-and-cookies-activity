@@ -132,6 +132,7 @@ async def get_member_profile(
     profile = {
 
         "display_name": display_name,
+        "username": user.get("username"),
 
         "avatar_url": avatar_url
 
