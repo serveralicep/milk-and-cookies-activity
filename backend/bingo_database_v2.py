@@ -4038,4 +4038,148 @@ def get_publication_status(
                 and not publication_pending
             )
         }
+        
+# ============================================================
+# GET INDIVIDUAL PUBLICATION RECORD
+# ============================================================
+
+def get_publication(
+    guild_id,
+    collection_id,
+    publication_id
+):
+
+    with connect() as conn:
+
+        row = conn.execute("""
+            SELECT *
+            FROM bingo_publications
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+            AND publication_id = %s
+
+        """, (
+            str(guild_id),
+            str(collection_id),
+            str(publication_id)
+        )).fetchone()
+
+        if row is None:
+
+            return None
+
+        publication = dict(row)
+
+        for key in (
+            "publication_id",
+            "collection_id",
+            "card_id"
+        ):
+
+            publication[key] = str(
+                publication[key]
+            )
+
+        return publication
+
+
+# ============================================================
+# GET ADMINISTRATOR PUBLICATION RECOVERY QUEUE
+# ============================================================
+
+def get_publication_recovery_queue(
+    guild_id,
+    collection_id,
+    limit=50
+):
+
+    limit = max(
+        1,
+        min(int(limit), 100)
+    )
+
+    with connect() as conn:
+
+        rows = conn.execute("""
+            SELECT
+
+                publication_id,
+                collection_id,
+                user_id,
+                card_id,
+
+                collection_name_snapshot,
+
+                channel_id,
+                message_id,
+
+                status,
+                lines,
+                verified_lines_snapshot,
+
+                created_at,
+                updated_at,
+
+                CASE
+
+                    WHEN status = 'uncertain'
+                    THEN 'recover_message'
+
+                    WHEN status = 'pending'
+
+                    AND updated_at <=
+                        CURRENT_TIMESTAMP
+                        - INTERVAL '5 minutes'
+
+                    THEN 'recover_message'
+
+                    ELSE 'processing'
+
+                END AS recovery_action
+
+            FROM bingo_publications
+
+            WHERE guild_id = %s
+            AND collection_id = %s
+
+            AND status IN (
+                'pending',
+                'uncertain'
+            )
+
+            ORDER BY
+                created_at,
+                publication_id
+
+            LIMIT %s
+
+        """, (
+            str(guild_id),
+            str(collection_id),
+            limit
+        )).fetchall()
+
+        publications = []
+
+        for row in rows:
+
+            publication = dict(row)
+
+            for key in (
+                "publication_id",
+                "collection_id",
+                "card_id"
+            ):
+
+                publication[key] = str(
+                    publication[key]
+                )
+
+            publications.append(
+                publication
+            )
+
+        return publications
+
 
