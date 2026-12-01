@@ -3950,3 +3950,92 @@ def get_pending_verification_lines(
                     pending_lines.add(line)
 
         return sorted(pending_lines)
+        
+# ============================================================
+# GET PERSONAL PUBLICATION COOLDOWN STATUS
+# ============================================================
+
+def get_publication_status(
+    guild_id,
+    user_id
+):
+
+    guild_id = str(guild_id)
+    user_id = str(user_id)
+
+    with connect() as conn:
+
+        row = conn.execute("""
+            SELECT
+
+                EXISTS (
+                    SELECT 1
+                    FROM bingo_publications
+
+                    WHERE guild_id = %s
+                    AND user_id = %s
+
+                    AND status IN (
+                        'pending',
+                        'uncertain'
+                    )
+                ) AS publication_pending,
+
+                COALESCE(
+                    (
+                        SELECT GREATEST(
+                            0,
+
+                            CEIL(
+                                EXTRACT(
+                                    EPOCH FROM (
+                                        MAX(updated_at)
+                                        + INTERVAL '60 seconds'
+                                        - CURRENT_TIMESTAMP
+                                    )
+                                )
+                            )
+                        )
+
+                        FROM bingo_publications
+
+                        WHERE guild_id = %s
+                        AND user_id = %s
+                        AND status = 'published'
+                    ),
+                    0
+                ) AS retry_after
+
+        """, (
+            guild_id,
+            user_id,
+            guild_id,
+            user_id
+        )).fetchone()
+
+        retry_after = int(
+            row["retry_after"]
+        )
+
+        publication_pending = bool(
+            row["publication_pending"]
+        )
+
+        return {
+
+            "cooldown_seconds": 60,
+
+            "retry_after": retry_after,
+
+            "publication_pending":
+                publication_pending,
+
+            "cooldown_active":
+                retry_after > 0,
+
+            "publication_ready": (
+                retry_after == 0
+                and not publication_pending
+            )
+        }
+
