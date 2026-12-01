@@ -939,7 +939,26 @@ async def deliver_verification_request(
 # ACTIVATE CONFIRMED VERIFICATION BUTTONS
 # ============================================================
 
-async def activate_verification_buttons(
+async def activate_verification_buttons(guild_id, collection_id, request_id):
+    # Hold a transaction-scoped lock on a dedicated connection while activating.
+    # Concurrent activations return without editing the Discord message.
+    conn = None
+    try:
+        conn = await run_in_threadpool(db.connect)
+        def acquire():
+            return conn.execute(
+                "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS acquired",
+                (f"bingo_activation:{guild_id}:{collection_id}:{request_id}",)
+            ).fetchone()["acquired"]
+        if not await run_in_threadpool(acquire):
+            return False
+        return await _activate_verification_buttons(guild_id, collection_id, request_id)
+    finally:
+        if conn is not None:
+            await run_in_threadpool(conn.close)
+
+
+async def _activate_verification_buttons(
     guild_id, collection_id, request_id
 ):
     if not verification_enabled():
