@@ -842,24 +842,15 @@ async def publish_card(
     # ========================================================
 
     if status == "published":
-
-        card = await run_in_threadpool(
-
-            db.get_card,
-
-            guild_id,
-
-            collection_id,
-
-            user_id
-        )
+        try:
+            card = await run_in_threadpool(db.get_card, guild_id, collection_id, user_id)
+            refreshed = await run_in_threadpool(card_response, card, session)
+        except Exception:
+            refreshed = {"card_refresh_required": True}
 
         return {
 
-            **card_response(
-                card,
-                session
-            ),
+            **refreshed,
 
             "published": True,
 
@@ -1297,7 +1288,3 @@ def retrieve_publication_status(
             and status["publication_ready"]
         )
     }
-
-
-
-
