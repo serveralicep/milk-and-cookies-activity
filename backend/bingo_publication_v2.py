@@ -252,14 +252,7 @@ async def publish_bingo_card(
                     f"♡ {collection_name} ♡"
                 ),
 
-                "description": (
-
-                    f"{BINGO_DECORATION}\n\n"
-
-                    "Shared "
-                    f"their Bingo card."
-
-                ),
+                "description": BINGO_DECORATION,
 
                 "color": BINGO_COLOR,
 
