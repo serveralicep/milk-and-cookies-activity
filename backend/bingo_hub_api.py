@@ -11,7 +11,8 @@ router = APIRouter()
 internal = [Depends(require_internal_auth)]
 
 def enabled():
-    if os.getenv('BINGO_HUB_V2_ENABLED', '').lower() != 'true':
+    if (os.getenv('BINGO_HUB_V2_ENABLED', '').lower() != 'true'
+        or os.getenv('BINGO_SCHEMA_V2_ENABLED', '').lower() != 'true'):
         raise HTTPException(503, 'Permanent hub is staged.')
 
 @router.get('/api/internal/bingo/hub/{guild_id}', dependencies=internal)
