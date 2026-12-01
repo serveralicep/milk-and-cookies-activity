@@ -240,7 +240,13 @@ async def publish_bingo_card(
             # CREATE DISCORD EMBED
             # ================================================
 
+            filename = f"publication-{publication_id}.png"
+            author = {"name": username}
+            if profile.get("avatar_url"):
+                author["icon_url"] = profile["avatar_url"]
+
             embed = {
+                "author": author,
 
                 "title": (
                     f"♡ {collection_name} ♡"
@@ -250,7 +256,7 @@ async def publish_bingo_card(
 
                     f"{BINGO_DECORATION}\n\n"
 
-                    f"<@{user_id}> shared "
+                    "Shared "
                     f"their Bingo card."
 
                 ),
@@ -296,18 +302,10 @@ async def publish_bingo_card(
                 "image": {
 
                     "url":
-                        "attachment://bingo-card.png"
+                        f"attachment://{filename}"
                 },
 
-                "footer": {
-
-                    "text": (
-
-                        "Milk and Cookies • "
-
-                        f"Publication {publication_id}"
-                    )
-                }
+                "footer": {"text": "୨୧ Milk and Cookies ♡"}
             }
 
             payload = {
@@ -325,7 +323,7 @@ async def publish_bingo_card(
                         "id": 0,
 
                         "filename":
-                            "bingo-card.png"
+                            filename
                     }
                 ]
             }
@@ -354,7 +352,7 @@ async def publish_bingo_card(
 
                     "files[0]": (
 
-                        "bingo-card.png",
+                        filename,
 
                         image.getvalue(),
 
@@ -554,6 +552,9 @@ def matches_publication_message(
         "Milk and Cookies • "
         f"Publication {publication_id}"
     )
+
+    if any(a.get("filename") == f"publication-{publication_id}.png" for a in message.get("attachments", [])):
+        return True
 
     return any(
 
