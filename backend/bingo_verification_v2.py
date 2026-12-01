@@ -582,12 +582,10 @@ async def deliver_verification_request(
                 [user_id]
             )
 
+            profile = profiles.get(user_id, {})
             username = (
 
-                profiles.get(
-                    user_id,
-                    {}
-                ).get("display_name")
+                profile.get("display_name")
 
                 or "Bingo Player"
             )
@@ -634,7 +632,13 @@ async def deliver_verification_request(
             # CREATE VERIFICATION EMBED
             # ================================================
 
+            filename = f"verification-{request_id}.png"
+            author = {"name": username}
+            if profile.get("avatar_url"):
+                author["icon_url"] = profile["avatar_url"]
+
             embed = {
+                "author": author,
 
                 "title": (
                     f"♡ {collection_name} Verification ♡"
@@ -644,7 +648,7 @@ async def deliver_verification_request(
 
                     f"{BINGO_DECORATION}\n\n"
 
-                    f"<@{user_id}> has requested "
+                    "Has requested "
                     f"Bingo verification.\n\n"
 
                     "Review the saved card before "
@@ -690,18 +694,10 @@ async def deliver_verification_request(
                 "image": {
 
                     "url":
-                        "attachment://verification-card.png"
+                        f"attachment://{filename}"
                 },
 
-                "footer": {
-
-                    "text": (
-
-                        "Milk and Cookies • "
-
-                        f"Verification {request_id}"
-                    )
-                }
+                "footer": {"text": "୨୧ Milk and Cookies ♡"}
             }
 
             payload = {
@@ -726,7 +722,7 @@ async def deliver_verification_request(
                         "id": 0,
 
                         "filename":
-                            "verification-card.png"
+                            filename
                     }
                 ]
             }
@@ -755,7 +751,7 @@ async def deliver_verification_request(
 
                     "files[0]": (
 
-                        "verification-card.png",
+                        filename,
 
                         image.getvalue(),
 
@@ -1110,7 +1106,8 @@ def matches_verification_message(
         return False
 
     expected_footer = f"Milk and Cookies • Verification {request_id}"
-    if not any(
+    attachment_match = any(a.get("filename") == f"verification-{request_id}.png" for a in message.get("attachments", []))
+    if not attachment_match and not any(
         embed.get("footer", {}).get("text") == expected_footer
         for embed in message.get("embeds", [])
     ):
