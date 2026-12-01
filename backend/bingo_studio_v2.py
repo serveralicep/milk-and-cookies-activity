@@ -241,3 +241,67 @@ async def update_global_settings(payload: GlobalChannels, session=Depends(studio
     changes = await validate_channels(session['guild_id'], payload.model_dump(exclude_unset=True))
     config = await db_call(db.update_settings, session['guild_id'], changes)
     return {'settings': {key: config.get(key) for key in ('hub_channel_id', 'publication_channel_id', 'verification_channel_id')}}
+
+# Verification history and owner-only revocation. Original review is immutable.
+from fastapi import Query
+
+class RevocationBody(StudioModel):
+    reason: StrictStr = Field(min_length=1, max_length=500)
+
+
+def verification_history_rows(guild, collection, offset):
+    with db.connect() as conn:
+        rows = conn.execute('''SELECT r.request_id, r.user_id, r.card_id,
+            r.status, r.requested_lines, r.reviewer_id, r.reviewed_at,
+            r.created_at, r.revoked_at, r.revoked_by, r.revocation_reason,
+            r.revoked_line_count,
+            (SELECT count(*) FROM bingo_verified_lines v WHERE
+             v.guild_id=r.guild_id AND v.collection_id=r.collection_id
+             AND v.request_id=r.request_id) AS credited_lines
+            FROM bingo_verification_requests r
+            WHERE r.guild_id=%s AND r.collection_id=%s
+            ORDER BY r.created_at DESC, r.request_id DESC LIMIT 51 OFFSET %s''',
+            (guild, collection, offset)).fetchall()
+        return [dict(r) for r in rows]
+
+
+@router.get('/collections/{collection_id}/verification/history')
+async def verification_history(collection_id: UUID, offset: int = Query(0, ge=0, le=100000), session=Depends(studio_v2_admin)):
+    await collection_for(session, collection_id)
+    auth = await require_verification_reviewer(session['guild_id'], session['user_id'])
+    rows = await run_in_threadpool(verification_history_rows, session['guild_id'], str(collection_id), offset)
+    return dict(requests=rows[:50], has_more=len(rows)>50, can_revoke=auth['is_owner'] is True)
+
+
+def revoke_approved_request(guild, collection, request_id, owner, reason):
+    with db.connect() as conn:
+        db.lock_collection(conn, guild, collection)
+        row = conn.execute('''SELECT * FROM bingo_verification_requests
+            WHERE guild_id=%s AND collection_id=%s AND request_id=%s FOR UPDATE''',
+            (guild, collection, request_id)).fetchone()
+        if not row:
+            raise HTTPException(404, 'Verification request not found.')
+        if row['revoked_at'] is not None:
+            return dict(status='already_revoked', removed_lines=0)
+        if row['status'] != 'approved':
+            raise HTTPException(409, 'Only approved requests can be revoked.')
+        removed = conn.execute('''DELETE FROM bingo_verified_lines
+            WHERE guild_id=%s AND collection_id=%s AND request_id=%s
+            AND user_id=%s AND card_id=%s''',
+            (guild, collection, request_id, row['user_id'], row['card_id'])).rowcount
+        conn.execute('''UPDATE bingo_verification_requests SET revoked_at=CURRENT_TIMESTAMP,
+            revoked_by=%s, revocation_reason=%s, revoked_line_count=%s
+            WHERE guild_id=%s AND collection_id=%s AND request_id=%s''',
+            (owner, reason, removed, guild, collection, request_id))
+        return dict(status='revoked', removed_lines=removed)
+
+
+@router.post('/collections/{collection_id}/verification/{request_id}/revoke')
+async def revoke_verification(collection_id: UUID, request_id: UUID, payload: RevocationBody, session=Depends(studio_v2_admin)):
+    auth = await require_verification_reviewer(session['guild_id'], session['user_id'])
+    if auth['is_owner'] is not True:
+        raise HTTPException(403, 'Only the server owner can revoke approvals.')
+    reason = payload.reason.strip()
+    if not reason:
+        raise HTTPException(422, 'A revocation reason is required.')
+    return await run_in_threadpool(revoke_approved_request, session['guild_id'], str(collection_id), str(request_id), session['user_id'], reason)
