@@ -705,3 +705,33 @@ async def find_existing_publication_message(
         )
     }
 
+async def recover_publication(guild_id, collection_id, publication_id):
+    if not publication_enabled():
+        return {"status": "publication_disabled"}
+    token = os.environ.get("DISCORD_TOKEN")
+    if not token:
+        return {"status": "not_configured"}
+    from datetime import datetime, timezone, timedelta
+    record = await run_in_threadpool(db.get_publication, guild_id, collection_id, publication_id)
+    if not record:
+        return {"status": "not_found"}
+    if record["status"] == "published":
+        return {"status": "already_published", "message_id": record["message_id"]}
+    if record["status"] not in ("pending", "uncertain"):
+        return {"status": "recovery_not_required"}
+    if record["status"] == "pending" and record["updated_at"] > datetime.now(timezone.utc)-timedelta(minutes=5):
+        return {"status": "processing"}
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            found = await find_existing_publication_message(client, guild_id, record["channel_id"], publication_id, token)
+        if found["status"] != "found":
+            return found
+        confirmed = await run_in_threadpool(db.confirm_publication, guild_id, collection_id, record["user_id"], publication_id, found["message_id"])
+        if not confirmed:
+            latest = await run_in_threadpool(db.get_publication, guild_id, collection_id, publication_id)
+            if not latest or latest["status"] != "published" or str(latest["message_id"]) != found["message_id"]:
+                return {"status": "recovery_conflict"}
+        return {**found, "status": "recovered"}
+    except Exception as error:
+        logger.warning("Publication recovery %s: %s", publication_id, type(error).__name__)
+        return {"status": "recovery_failed"}
