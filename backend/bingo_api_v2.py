@@ -1259,6 +1259,45 @@ async def retrieve_personal_verification(
                 request.get("reviewed_at")
         }
     }
+    
+# ============================================================
+# PERSONAL PUBLICATION STATUS
+# ============================================================
+
+@router.get("/publication/status")
+def retrieve_publication_status(
+    session=Depends(get_bingo_session)
+):
+
+    status = db.get_publication_status(
+
+        session["guild_id"],
+
+        session["user_id"]
+    )
+
+    enabled = (
+
+        os.environ.get(
+            "BINGO_PUBLICATION_ENABLED",
+            "false"
+        ).strip().lower() == "true"
+    )
+
+    return {
+
+        **status,
+
+        "publication_enabled": enabled,
+
+        "publication_ready": (
+
+            enabled
+
+            and status["publication_ready"]
+        )
+    }
+
 
 
 
