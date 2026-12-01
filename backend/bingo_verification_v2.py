@@ -614,6 +614,8 @@ async def deliver_verification_request(
                 "lines": detected_count
             }
 
+            verified_count = await run_in_threadpool(db.snapshot_verified_count, guild_id, collection_id, user_id, request["card_id"], completed)
+
             image = await run_in_threadpool(
 
                 render_bingo_card,
@@ -624,7 +626,7 @@ async def deliver_verification_request(
 
                 collection_name,
 
-                0
+                verified_count
             )
 
 
@@ -979,6 +981,9 @@ async def activate_verification_buttons(
             or not request.get("channel_id")
         ):
             return False
+
+        if request.get("buttons_activated"):
+            return True
 
         message_id = str(request["message_id"])
         channel_id = str(request["channel_id"])
