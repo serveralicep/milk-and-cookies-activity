@@ -524,3 +524,184 @@ async def publish_bingo_card(
 
             "publication_id": publication_id
         }
+        
+# ============================================================
+# VALIDATE ORIGINAL PUBLICATION MESSAGE
+# ============================================================
+
+def matches_publication_message(
+    message,
+    publication_id,
+    channel_id,
+    bot_id
+):
+
+    if str(message.get("channel_id")) != str(channel_id):
+
+        return False
+
+    if str(
+        message.get("author", {}).get("id")
+    ) != str(bot_id):
+
+        return False
+
+    if message.get("webhook_id"):
+
+        return False
+
+    expected_footer = (
+        "Milk and Cookies • "
+        f"Publication {publication_id}"
+    )
+
+    return any(
+
+        embed.get("footer", {}).get("text")
+        == expected_footer
+
+        for embed in message.get("embeds", [])
+    )
+
+
+# ============================================================
+# LOCATE ORIGINAL PUBLICATION MESSAGE
+# ============================================================
+
+async def find_existing_publication_message(
+    client,
+    guild_id,
+    channel_id,
+    publication_id,
+    token
+):
+
+    headers = {
+        "Authorization": f"Bot {token}"
+    }
+
+    channel_response = await client.get(
+
+        f"{DISCORD_API}/channels/{channel_id}",
+
+        headers=headers
+    )
+
+    channel_response.raise_for_status()
+
+    channel = channel_response.json()
+
+    if (
+
+        str(channel.get("guild_id")) != str(guild_id)
+
+        or channel.get("type") != 0
+    ):
+
+        return {
+            "status": "invalid_channel"
+        }
+
+    bot_response = await client.get(
+
+        f"{DISCORD_API}/users/@me",
+
+        headers=headers
+    )
+
+    bot_response.raise_for_status()
+
+    bot_id = str(
+        bot_response.json()["id"]
+    )
+
+    matches = {}
+
+    before = None
+
+    # Search up to 500 recent messages.
+
+    for _ in range(5):
+
+        params = {
+            "limit": 100
+        }
+
+        if before:
+
+            params["before"] = before
+
+        response = await client.get(
+
+            f"{DISCORD_API}/channels/"
+            f"{channel_id}/messages",
+
+            headers=headers,
+
+            params=params
+        )
+
+        response.raise_for_status()
+
+        messages = response.json()
+
+        if not messages:
+
+            break
+
+        for message in messages:
+
+            if matches_publication_message(
+
+                message,
+
+                publication_id,
+
+                channel_id,
+
+                bot_id
+            ):
+
+                matches[str(message["id"])] = message
+
+        if len(matches) > 1:
+
+            return {
+                "status": "duplicate_messages"
+            }
+
+        if len(messages) < 100:
+
+            break
+
+        before = str(
+            min(
+                int(message["id"])
+                for message in messages
+            )
+        )
+
+    if not matches:
+
+        return {
+            "status": "message_not_found"
+        }
+
+    message_id = next(iter(matches))
+
+    return {
+
+        "status": "found",
+
+        "message_id": message_id,
+
+        "channel_id": str(channel_id),
+
+        "message_url": (
+
+            f"https://discord.com/channels/"
+
+            f"{guild_id}/{channel_id}/{message_id}"
+        )
+    }
+
