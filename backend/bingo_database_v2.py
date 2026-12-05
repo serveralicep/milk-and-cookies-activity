@@ -7,6 +7,8 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from backend import bingo_generation_limits as generation_limits
+
 
 DATABASE_URL = os.environ.get("SUPABASE_DB_URL")
 
@@ -1017,6 +1019,14 @@ def create_card(
                 format_card(existing)
             )
 
+        counted_generation = generation_limits.check_generation(
+            conn,
+            guild_id,
+            collection_id,
+            user_id,
+            initial=True
+        )
+
         board, completed = build_personal_board(
             conn,
             guild_id,
@@ -1051,6 +1061,15 @@ def create_card(
             Jsonb(board),
             Jsonb(completed)
         )).fetchone()
+
+        if counted_generation:
+            generation_limits.record_generation(
+                conn,
+                guild_id,
+                collection_id,
+                user_id,
+                row["card_id"]
+            )
 
         return attach_verified_lines(
             conn,
@@ -1265,6 +1284,14 @@ def regenerate_card(
                 "being processed."
             )
 
+        counted_generation = generation_limits.check_generation(
+            conn,
+            guild_id,
+            collection_id,
+            user_id,
+            initial=False
+        )
+
         board, completed = build_personal_board(
             conn,
             guild_id,
@@ -1338,6 +1365,15 @@ def regenerate_card(
             collection_id,
             user_id
         )).fetchone()
+
+        if counted_generation:
+            generation_limits.record_generation(
+                conn,
+                guild_id,
+                collection_id,
+                user_id,
+                row["card_id"]
+            )
 
         return attach_verified_lines(
             conn,

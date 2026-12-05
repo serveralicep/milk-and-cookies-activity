@@ -1340,3 +1340,34 @@ def retrieve_publication_status(
             and status["publication_ready"]
         )
     }
+
+# ============================================================
+# PERSONAL CARD GENERATION ALLOWANCE
+# ============================================================
+
+@router.get(
+    "/collections/{collection_id}/generation/allowance"
+)
+def retrieve_generation_allowance(
+    session=Depends(get_collection_session)
+):
+
+    with db.connect() as conn:
+
+        db.require_published_collection(
+            conn,
+            session["guild_id"],
+            session["collection_id"],
+            for_update=False
+        )
+
+        allowance = db.generation_limits.get_allowance(
+            conn,
+            session["guild_id"],
+            session["collection_id"],
+            session["user_id"]
+        )
+
+    return {
+        "allowance": allowance
+    }

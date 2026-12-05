@@ -443,3 +443,211 @@ async def update_reward_settings(
     )
 
     return {'settings': settings}
+
+
+# ============================================================
+# CARD GENERATION SETTINGS
+# ============================================================
+
+from typing import Literal
+
+
+class GenerationSettingsRequest(StudioModel):
+
+    enabled: StrictBool
+
+    max_generations: int = Field(
+        ge=1,
+        le=100,
+        strict=True
+    )
+
+    reset_hours: int = Field(
+        ge=1,
+        le=720,
+        strict=True
+    )
+
+    reset_mode: Literal["rolling", "fixed"]
+
+    first_card_free: StrictBool
+
+    show_remaining: StrictBool
+
+    show_reset_time: StrictBool
+
+
+class GenerationResetRequest(StudioModel):
+
+    user_id: StrictStr = Field(
+        pattern=r"^[0-9]{17,20}$"
+    )
+
+
+@router.get('/collections/{collection_id}/generation/settings')
+def retrieve_generation_settings(
+    collection_id: UUID,
+    session=Depends(studio_v2_admin)
+):
+
+    with db.connect() as conn:
+
+        try:
+            db.lock_collection(
+                conn,
+                session["guild_id"],
+                str(collection_id)
+            )
+        except ValueError as error:
+            raise HTTPException(
+                status_code=404,
+                detail="Bingo collection not found."
+            ) from error
+
+        settings = db.generation_limits.get_settings(
+            conn,
+            session["guild_id"],
+            str(collection_id)
+        )
+
+    return {"settings": settings}
+
+
+@router.patch('/collections/{collection_id}/generation/settings')
+def save_generation_settings(
+    collection_id: UUID,
+    request: GenerationSettingsRequest,
+    session=Depends(studio_v2_admin)
+):
+
+    with db.connect() as conn:
+
+        try:
+            db.lock_collection(
+                conn,
+                session["guild_id"],
+                str(collection_id)
+            )
+        except ValueError as error:
+            raise HTTPException(
+                status_code=404,
+                detail="Bingo collection not found."
+            ) from error
+
+        settings = db.generation_limits.update_settings(
+            conn,
+            session["guild_id"],
+            str(collection_id),
+            request.model_dump()
+        )
+
+    logger.info(
+        "Generation settings updated admin=%s collection=%s",
+        session["user_id"],
+        collection_id
+    )
+
+    return {"settings": settings}
+
+
+@router.post('/collections/{collection_id}/generation/reset')
+def reset_generation_allowance(
+    collection_id: UUID,
+    request: GenerationResetRequest,
+    session=Depends(studio_v2_admin)
+):
+
+    with db.connect() as conn:
+
+        try:
+            db.lock_collection(
+                conn,
+                session["guild_id"],
+                str(collection_id)
+            )
+        except ValueError as error:
+            raise HTTPException(
+                status_code=404,
+                detail="Bingo collection not found."
+            ) from error
+
+        result = db.generation_limits.reset_member_allowance(
+            conn,
+            session["guild_id"],
+            str(collection_id),
+            request.user_id
+        )
+
+    logger.info(
+        "Generation allowance reset admin=%s collection=%s member=%s",
+        session["user_id"],
+        collection_id,
+        request.user_id
+    )
+
+    return result
+
+
+# ============================================================
+# GENERATION MEMBER SELECTOR
+# ============================================================
+
+from backend.discord_members import get_member_profiles
+
+
+def load_generation_members(guild_id, collection_id):
+
+    with db.connect() as conn:
+
+        return db.generation_limits.list_generation_members(
+            conn,
+            guild_id,
+            collection_id
+        )
+
+
+@router.get("/collections/{collection_id}/generation/members")
+async def retrieve_generation_members(
+    collection_id: UUID,
+    session=Depends(studio_v2_admin)
+):
+
+    await collection_for(session, collection_id)
+
+    guild_id = session["guild_id"]
+
+    members = await run_in_threadpool(
+        load_generation_members,
+        guild_id,
+        str(collection_id)
+    )
+
+    profiles = await get_member_profiles(
+        guild_id,
+        [member["user_id"] for member in members]
+    )
+
+    for member in members:
+
+        profile = profiles.get(
+            member["user_id"],
+            {}
+        )
+
+        member.update({
+            "display_name": (
+                profile.get("display_name")
+                or "Unknown Member"
+            ),
+            "username": profile.get("username"),
+            "avatar_url": profile.get("avatar_url")
+        })
+
+    members.sort(
+        key=lambda member: (
+            member["display_name"].casefold(),
+            member["user_id"]
+        )
+    )
+
+    return {"members": members}

@@ -72,3 +72,52 @@
     font-style:italic;
     color:var(--color-muted);
 }
+
+/* Card generation allowance */
+
+.generation-allowance {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 14px 10px;
+    margin: 12px 0;
+    border: 3px double var(--color-border);
+    border-radius: 10px;
+    background: var(--color-surface);
+    color: var(--color-text);
+    text-align: center;
+}
+
+.generation-allowance h3 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: normal;
+}
+
+.generation-count {
+    font-size: 26px;
+    font-weight: normal;
+    line-height: 1.2;
+}
+
+.generation-hearts {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 7px;
+    font-size: 23px;
+    color: var(--color-muted);
+}
+
+.generation-allowance small {
+    font-size: 11px;
+    color: var(--color-muted);
+}
+
+.generation-allowance p {
+    margin: 3px 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--color-muted);
+}
