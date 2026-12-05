@@ -66,15 +66,6 @@ function CurrentChampion({ champion }) {
 
             </strong>
 
-            <span className="champion-role">
-
-                {assigned
-                    ? '? ' + (champion.role_name || 'Bingo Winners') + ' ?'
-                    : unclaimed
-                        ? '? Awaiting a champion ?'
-                        : 'Confirming role ownership'}
-
-            </span>
 
             <small className="champion-caption">
 
