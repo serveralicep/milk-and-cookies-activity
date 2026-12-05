@@ -342,6 +342,9 @@ from backend.bingo_reward_roles import (
 )
 
 
+from typing import Literal
+
+
 class RewardSettings(StudioModel):
 
     enabled: StrictBool
@@ -356,6 +359,12 @@ class RewardSettings(StudioModel):
     )
 
     notify_members: StrictBool = True
+
+    reward_mode: Literal[
+        "timed",
+        "exclusive",
+        "permanent"
+    ] = "timed"
 
 
 @router.get('/rewards/settings')
@@ -423,7 +432,8 @@ async def update_reward_settings(
         payload.enabled,
         role_id,
         payload.duration_hours,
-        payload.notify_members
+        payload.notify_members,
+        payload.reward_mode
     )
 
     logger.info(

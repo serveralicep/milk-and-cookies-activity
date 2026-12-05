@@ -25,7 +25,10 @@ from starlette.concurrency import run_in_threadpool
 
 from backend.auth import verify_discord_session
 
-from backend.discord_members import get_member_profiles
+from backend.discord_members import (
+    get_member_profiles,
+    get_champion_role_state,
+)
 
 from backend import bingo_database_v2 as db
 
@@ -558,6 +561,54 @@ async def retrieve_leaderboard(
             detail=str(error)
         )
 
+    champion = None
+
+    try:
+
+        reward_state = await run_in_threadpool(
+            db.get_configured_bingo_rewards,
+            guild_id
+        )
+
+        if (
+            reward_state.get("enabled")
+            and reward_state.get("reward_mode") == "exclusive"
+        ):
+
+            rewards = reward_state.get("rewards", [])
+
+            champion = {
+                "status": "unclaimed",
+                "user_id": None,
+                "role_id": reward_state.get("role_id")
+            }
+
+            expected_user_id = (
+                str(rewards[0]["user_id"])
+                if rewards
+                else None
+            )
+
+            champion = {
+                "status": "updating",
+                "user_id": None
+            }
+
+            ownership = await get_champion_role_state(
+                guild_id,
+                reward_state["role_id"],
+                expected_user_id
+            )
+
+            champion.update(ownership)
+
+            if champion["status"] == "assigned" and rewards:
+                champion["approved_at"] = rewards[0]["approved_at"]
+
+    except Exception:
+
+        champion = None
+
     profiles = {}
 
     if entries:
@@ -607,7 +658,8 @@ async def retrieve_leaderboard(
         "collection_name":
             session["collection"]["name"],
 
-        "leaderboard": leaderboard
+        "leaderboard": leaderboard,
+        "champion": champion
     }
 
 

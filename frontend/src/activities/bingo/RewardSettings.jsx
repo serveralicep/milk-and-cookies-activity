@@ -67,6 +67,7 @@ export default function RewardSettings() {
                 'PATCH',
                 {
                     enabled: settings.enabled,
+                    reward_mode: settings.reward_mode || 'timed',
                     role_id: settings.role_id || null,
                     duration_hours: Number(
                         settings.duration_hours
@@ -173,23 +174,51 @@ export default function RewardSettings() {
                         </label>
 
                         <label>
-                            Reward duration (hours)
+                            Reward mode
 
-                            <input
-                                type="number"
-                                min="1"
-                                max="720"
-                                step="1"
-                                required
-                                value={settings.duration_hours}
+                            <select
+                                value={settings.reward_mode || 'timed'}
                                 onChange={e =>
                                     change(
-                                        'duration_hours',
+                                        'reward_mode',
                                         e.target.value
                                     )
                                 }
-                            />
+                            >
+                                <option value="exclusive">
+                                    Exclusive Champion
+                                </option>
+
+                                <option value="timed">
+                                    Timed Rewards
+                                </option>
+
+                                <option value="permanent">
+                                    Permanent Rewards
+                                </option>
+                            </select>
                         </label>
+
+                        {(settings.reward_mode || 'timed') === 'timed' && (
+                            <label>
+                                Reward duration (hours)
+
+                                <input
+                                    type="number"
+                                    min="1"
+                                    max="720"
+                                    step="1"
+                                    required
+                                    value={settings.duration_hours}
+                                    onChange={e =>
+                                        change(
+                                            'duration_hours',
+                                            e.target.value
+                                        )
+                                    }
+                                />
+                            </label>
+                        )}
 
                         <label>
                             <input
@@ -207,19 +236,60 @@ export default function RewardSettings() {
 
                         <hr />
 
-                        <p>
-                            New approved bingos automatically
-                            renew the reward duration.
-                        </p>
+                        {settings.reward_mode === 'exclusive' ? (
+                            <>
+                                <p>
+                                    Only one member can hold the
+                                    reward role at a time.
+                                </p>
+
+                                <p>
+                                    The champion title never expires.
+                                    It transfers when another member
+                                    receives an approved bingo.
+                                </p>
+
+                                <p>
+                                    If the current champion's approval
+                                    is revoked, the latest remaining
+                                    eligible winner becomes champion.
+                                </p>
+                            </>
+                        ) : settings.reward_mode === 'permanent' ? (
+                            <>
+                                <p>
+                                    Multiple members can hold the
+                                    reward role indefinitely.
+                                </p>
+
+                                <p>
+                                    Revoked approvals automatically
+                                    recalculate reward eligibility.
+                                </p>
+                            </>
+                        ) : (
+                            <>
+                                <p>
+                                    New approved bingos automatically
+                                    renew the reward duration.
+                                </p>
+
+                                <p>
+                                    Each member has an independent
+                                    reward expiration timer.
+                                </p>
+
+                                <p>
+                                    Revoked approvals automatically
+                                    recalculate reward eligibility.
+                                </p>
+                            </>
+                        )}
 
                         <p>
-                            Revoked approvals automatically
-                            recalculate reward eligibility.
-                        </p>
-
-                        <p>
-                            Each member has an independent
-                            reward expiration timer.
+                            Changing reward modes recalculates
+                            eligibility using existing valid approvals
+                            since rewards were enabled.
                         </p>
 
                         <button type="submit">

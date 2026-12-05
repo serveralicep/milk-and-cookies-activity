@@ -4265,23 +4265,23 @@ def get_active_bingo_rewards(guild_id, enabled_since):
 def get_reward_settings(guild_id):
 
     with connect() as conn:
-
         row = conn.execute("""
             SELECT enabled, role_id, duration_hours,
-                   notify_members, enabled_since, updated_at
+                   notify_members, enabled_since,
+                   updated_at, reward_mode
             FROM bingo_reward_settings
             WHERE guild_id = %s
         """, (str(guild_id),)).fetchone()
 
     if row is None:
-
         return {
             "enabled": False,
             "role_id": None,
             "duration_hours": 72,
             "notify_members": True,
             "enabled_since": None,
-            "updated_at": None
+            "updated_at": None,
+            "reward_mode": "timed"
         }
 
     return dict(row)
@@ -4292,7 +4292,8 @@ def save_reward_settings(
     enabled,
     role_id,
     duration_hours,
-    notify_members
+    notify_members,
+    reward_mode="timed"
 ):
 
     if enabled and not role_id:
@@ -4300,6 +4301,11 @@ def save_reward_settings(
 
     if not 1 <= duration_hours <= 720:
         raise ValueError("Invalid reward duration.")
+
+    if reward_mode not in (
+        "timed", "exclusive", "permanent"
+    ):
+        raise ValueError("Invalid reward mode.")
 
     with connect() as conn:
 
@@ -4310,25 +4316,25 @@ def save_reward_settings(
                 role_id,
                 duration_hours,
                 notify_members,
+                reward_mode,
                 enabled_since,
                 updated_at
             )
             VALUES (
-                %s, %s, %s, %s, %s,
+                %s, %s, %s, %s, %s, %s,
                 CASE WHEN %s THEN NOW() ELSE NULL END,
                 NOW()
             )
 
             ON CONFLICT (guild_id)
             DO UPDATE SET
-
                 enabled = EXCLUDED.enabled,
                 role_id = EXCLUDED.role_id,
                 duration_hours = EXCLUDED.duration_hours,
                 notify_members = EXCLUDED.notify_members,
+                reward_mode = EXCLUDED.reward_mode,
 
                 enabled_since = CASE
-
                     WHEN NOT EXCLUDED.enabled
                     THEN NULL
 
@@ -4343,13 +4349,13 @@ def save_reward_settings(
                         bingo_reward_settings.enabled_since,
                         NOW()
                     )
-
                 END,
 
                 updated_at = NOW()
 
             RETURNING enabled, role_id, duration_hours,
-                      notify_members, enabled_since, updated_at
+                      notify_members, enabled_since,
+                      updated_at, reward_mode
 
         """, (
             str(guild_id),
@@ -4357,15 +4363,12 @@ def save_reward_settings(
             role_id,
             duration_hours,
             notify_members,
+            reward_mode,
             enabled
         )).fetchone()
 
     return dict(row)
 
-
-# ============================================================
-# CONFIGURABLE ACTIVE BINGO REWARDS
-# ============================================================
 
 def get_configured_bingo_rewards(guild_id):
 
@@ -4373,9 +4376,14 @@ def get_configured_bingo_rewards(guild_id):
 
     with connect() as conn:
 
+        conn.execute(
+            "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+        )
+
         settings = conn.execute("""
             SELECT enabled, role_id, duration_hours,
-                   notify_members, enabled_since
+                   notify_members, enabled_since,
+                   reward_mode
             FROM bingo_reward_settings
             WHERE guild_id = %s
         """, (guild_id,)).fetchone()
@@ -4386,7 +4394,6 @@ def get_configured_bingo_rewards(guild_id):
             or not settings["role_id"]
             or settings["enabled_since"] is None
         ):
-
             return {
                 "enabled": False,
                 "role_id": None,
@@ -4394,60 +4401,76 @@ def get_configured_bingo_rewards(guild_id):
             }
 
         duration = int(settings["duration_hours"])
+        mode = settings["reward_mode"]
 
         rows = conn.execute("""
             SELECT
                 r.user_id,
                 MAX(r.reviewed_at) AS approved_at,
-                MAX(r.reviewed_at)
-                    + (%s * INTERVAL '1 hour')
-                    AS expires_at
+
+                CASE WHEN %s = 'timed'
+                    THEN MAX(r.reviewed_at)
+                        + (%s * INTERVAL '1 hour')
+                    ELSE NULL
+                END AS expires_at
 
             FROM bingo_verification_requests r
 
             WHERE r.guild_id = %s
-
             AND r.status = 'approved'
-
             AND r.revoked_at IS NULL
-
             AND r.reviewed_at >= %s
 
-            AND r.reviewed_at >
-                CURRENT_TIMESTAMP
-                - (%s * INTERVAL '1 hour')
+            AND (
+                %s <> 'timed'
+                OR r.reviewed_at >
+                    CURRENT_TIMESTAMP
+                    - (%s * INTERVAL '1 hour')
+            )
 
             AND EXISTS (
-
                 SELECT 1
                 FROM bingo_verified_lines v
-
                 WHERE v.guild_id = r.guild_id
                 AND v.collection_id = r.collection_id
                 AND v.user_id = r.user_id
                 AND v.request_id = r.request_id
-
+                AND v.card_id = r.card_id
             )
 
             GROUP BY r.user_id
 
+            ORDER BY
+                MAX(r.reviewed_at) DESC,
+                r.user_id ASC
+
         """, (
+            mode,
             duration,
             guild_id,
             settings["enabled_since"],
+            mode,
             duration
         )).fetchall()
+
+        if mode == "exclusive":
+            rows = rows[:1]
 
         return {
             "enabled": True,
             "role_id": str(settings["role_id"]),
             "duration_hours": duration,
+            "reward_mode": mode,
             "notify_members": settings["notify_members"],
             "rewards": [
                 {
                     "user_id": str(row["user_id"]),
-                    "approved_at": row["approved_at"].isoformat(),
-                    "expires_at": row["expires_at"].isoformat()
+                    "approved_at":
+                        row["approved_at"].isoformat(),
+                    "expires_at":
+                        row["expires_at"].isoformat()
+                        if row["expires_at"] is not None
+                        else None
                 }
                 for row in rows
             ]
