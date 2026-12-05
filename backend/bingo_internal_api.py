@@ -53,3 +53,61 @@ async def review_verification(payload: VerificationReviewRequest):
     if result.get('status') in ('approved', 'rejected'):
         await notify_review(guild, str(payload.collection_id), str(request['user_id']), reviewer, result['status'], result.get('awarded_lines', 0) if payload.approved else len(request['requested_lines']), payload.review_note, str(payload.request_id))
     return result
+
+
+# ============================================================
+# ACTIVE BINGO REWARD API
+# ============================================================
+
+from datetime import datetime
+
+
+class BingoRewardsRequest(BaseModel):
+    guild_id: str
+    enabled_since: datetime
+
+
+@router.post('/rewards/active')
+async def active_bingo_rewards(payload: BingoRewardsRequest):
+
+    guild = validate_discord_id(payload.guild_id)
+
+    if payload.enabled_since.utcoffset() is None:
+        raise HTTPException(
+            400,
+            'A timezone-aware timestamp is required.'
+        )
+
+    rewards = await run_in_threadpool(
+        db.get_active_bingo_rewards,
+        guild,
+        payload.enabled_since
+    )
+
+    return {
+        "rewards": rewards
+    }
+
+
+# ============================================================
+# CONFIGURABLE BINGO REWARD SYNCHRONIZATION
+# ============================================================
+
+class ConfiguredBingoRewardsRequest(BaseModel):
+
+    guild_id: str
+
+
+@router.post('/rewards/configured')
+async def configured_bingo_rewards(
+    payload: ConfiguredBingoRewardsRequest
+):
+
+    guild_id = validate_discord_id(
+        payload.guild_id
+    )
+
+    return await run_in_threadpool(
+        db.get_configured_bingo_rewards,
+        guild_id
+    )

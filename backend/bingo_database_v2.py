@@ -4206,3 +4206,249 @@ def snapshot_verified_count(guild_id, collection_id, user_id, card_id, completed
             WHERE guild_id=%s AND collection_id=%s AND user_id=%s AND card_id=%s""",
             (str(guild_id), str(collection_id), str(user_id), str(card_id))).fetchall()
         return len({r['line_index'] for r in rows} & set(get_bingo_lines(completed)))
+
+
+# ============================================================
+# ACTIVE BINGO REWARDS
+# ============================================================
+
+def get_active_bingo_rewards(guild_id, enabled_since):
+
+    with connect() as conn:
+
+        rows = conn.execute("""
+            SELECT
+                r.user_id,
+                MAX(r.reviewed_at) AS approved_at,
+                MAX(r.reviewed_at)
+                    + INTERVAL '72 hours' AS expires_at
+
+            FROM bingo_verification_requests r
+
+            WHERE r.guild_id = %s
+            AND r.status = 'approved'
+            AND r.revoked_at IS NULL
+            AND r.reviewed_at >= %s
+            AND r.reviewed_at >
+                CURRENT_TIMESTAMP - INTERVAL '72 hours'
+
+            AND EXISTS (
+                SELECT 1
+                FROM bingo_verified_lines v
+                WHERE v.guild_id = r.guild_id
+                AND v.collection_id = r.collection_id
+                AND v.user_id = r.user_id
+                AND v.request_id = r.request_id
+            )
+
+            GROUP BY r.user_id
+
+        """, (
+            str(guild_id),
+            enabled_since
+        )).fetchall()
+
+        return [
+            {
+                "user_id": str(row["user_id"]),
+                "approved_at": row["approved_at"].isoformat(),
+                "expires_at": row["expires_at"].isoformat()
+            }
+            for row in rows
+        ]
+
+
+# ============================================================
+# BINGO REWARD SETTINGS
+# ============================================================
+
+def get_reward_settings(guild_id):
+
+    with connect() as conn:
+
+        row = conn.execute("""
+            SELECT enabled, role_id, duration_hours,
+                   notify_members, enabled_since, updated_at
+            FROM bingo_reward_settings
+            WHERE guild_id = %s
+        """, (str(guild_id),)).fetchone()
+
+    if row is None:
+
+        return {
+            "enabled": False,
+            "role_id": None,
+            "duration_hours": 72,
+            "notify_members": True,
+            "enabled_since": None,
+            "updated_at": None
+        }
+
+    return dict(row)
+
+
+def save_reward_settings(
+    guild_id,
+    enabled,
+    role_id,
+    duration_hours,
+    notify_members
+):
+
+    if enabled and not role_id:
+        raise ValueError("Select a reward role first.")
+
+    if not 1 <= duration_hours <= 720:
+        raise ValueError("Invalid reward duration.")
+
+    with connect() as conn:
+
+        row = conn.execute("""
+            INSERT INTO bingo_reward_settings (
+                guild_id,
+                enabled,
+                role_id,
+                duration_hours,
+                notify_members,
+                enabled_since,
+                updated_at
+            )
+            VALUES (
+                %s, %s, %s, %s, %s,
+                CASE WHEN %s THEN NOW() ELSE NULL END,
+                NOW()
+            )
+
+            ON CONFLICT (guild_id)
+            DO UPDATE SET
+
+                enabled = EXCLUDED.enabled,
+                role_id = EXCLUDED.role_id,
+                duration_hours = EXCLUDED.duration_hours,
+                notify_members = EXCLUDED.notify_members,
+
+                enabled_since = CASE
+
+                    WHEN NOT EXCLUDED.enabled
+                    THEN NULL
+
+                    WHEN NOT bingo_reward_settings.enabled
+                    THEN NOW()
+
+                    WHEN bingo_reward_settings.role_id
+                         IS DISTINCT FROM EXCLUDED.role_id
+                    THEN NOW()
+
+                    ELSE COALESCE(
+                        bingo_reward_settings.enabled_since,
+                        NOW()
+                    )
+
+                END,
+
+                updated_at = NOW()
+
+            RETURNING enabled, role_id, duration_hours,
+                      notify_members, enabled_since, updated_at
+
+        """, (
+            str(guild_id),
+            enabled,
+            role_id,
+            duration_hours,
+            notify_members,
+            enabled
+        )).fetchone()
+
+    return dict(row)
+
+
+# ============================================================
+# CONFIGURABLE ACTIVE BINGO REWARDS
+# ============================================================
+
+def get_configured_bingo_rewards(guild_id):
+
+    guild_id = str(guild_id)
+
+    with connect() as conn:
+
+        settings = conn.execute("""
+            SELECT enabled, role_id, duration_hours,
+                   notify_members, enabled_since
+            FROM bingo_reward_settings
+            WHERE guild_id = %s
+        """, (guild_id,)).fetchone()
+
+        if (
+            settings is None
+            or not settings["enabled"]
+            or not settings["role_id"]
+            or settings["enabled_since"] is None
+        ):
+
+            return {
+                "enabled": False,
+                "role_id": None,
+                "rewards": []
+            }
+
+        duration = int(settings["duration_hours"])
+
+        rows = conn.execute("""
+            SELECT
+                r.user_id,
+                MAX(r.reviewed_at) AS approved_at,
+                MAX(r.reviewed_at)
+                    + (%s * INTERVAL '1 hour')
+                    AS expires_at
+
+            FROM bingo_verification_requests r
+
+            WHERE r.guild_id = %s
+
+            AND r.status = 'approved'
+
+            AND r.revoked_at IS NULL
+
+            AND r.reviewed_at >= %s
+
+            AND r.reviewed_at >
+                CURRENT_TIMESTAMP
+                - (%s * INTERVAL '1 hour')
+
+            AND EXISTS (
+
+                SELECT 1
+                FROM bingo_verified_lines v
+
+                WHERE v.guild_id = r.guild_id
+                AND v.collection_id = r.collection_id
+                AND v.user_id = r.user_id
+                AND v.request_id = r.request_id
+
+            )
+
+            GROUP BY r.user_id
+
+        """, (
+            duration,
+            guild_id,
+            settings["enabled_since"],
+            duration
+        )).fetchall()
+
+        return {
+            "enabled": True,
+            "role_id": str(settings["role_id"]),
+            "duration_hours": duration,
+            "notify_members": settings["notify_members"],
+            "rewards": [
+                {
+                    "user_id": str(row["user_id"]),
+                    "approved_at": row["approved_at"].isoformat(),
+                    "expires_at": row["expires_at"].isoformat()
+                }
+                for row in rows
+            ]
+        }

@@ -26,7 +26,16 @@ async def studio_v2_admin(guild_id: str = Depends(studio_admin), credentials: HT
 
 @router.get('/access')
 async def studio_access(session=Depends(studio_v2_admin)):
-    return dict(is_admin=True, verification_enabled=verification_enabled(), publication_enabled=publication_enabled())
+    auth = await require_verification_reviewer(
+        session['guild_id'],
+        session['user_id']
+    )
+    return dict(
+        is_admin=True,
+        is_owner=auth.get('is_owner') is True,
+        verification_enabled=verification_enabled(),
+        publication_enabled=publication_enabled()
+    )
 
 async def collection_for(session, collection_id):
     collection = await run_in_threadpool(db.get_collection, session['guild_id'], str(collection_id), False)
@@ -321,3 +330,106 @@ async def revoke_verification(collection_id: UUID, request_id: UUID, payload: Re
     if result.get('status') == 'revoked':
         await notify_review(session['guild_id'], str(collection_id), result['user_id'], session['user_id'], 'revoked', result['removed_lines'], reason, str(request_id))
     return result
+
+# ============================================================
+# BINGO REWARD CONFIGURATION
+# ============================================================
+
+from backend.bingo_reward_roles import (
+    require_reward_owner,
+    get_eligible_reward_roles,
+    validate_reward_role,
+)
+
+
+class RewardSettings(StudioModel):
+
+    enabled: StrictBool
+
+    role_id: StrictStr | None = None
+
+    duration_hours: int = Field(
+        default=72,
+        strict=True,
+        ge=1,
+        le=720
+    )
+
+    notify_members: StrictBool = True
+
+
+@router.get('/rewards/settings')
+async def reward_settings(
+    session=Depends(studio_v2_admin)
+):
+
+    await require_reward_owner(session)
+
+    settings = await db_call(
+        db.get_reward_settings,
+        session['guild_id']
+    )
+
+    return {'settings': settings}
+
+
+@router.get('/rewards/roles')
+async def reward_roles(
+    session=Depends(studio_v2_admin)
+):
+
+    await require_reward_owner(session)
+
+    roles = await get_eligible_reward_roles(
+        session['guild_id']
+    )
+
+    return {'roles': roles}
+
+
+@router.patch('/rewards/settings')
+async def update_reward_settings(
+    payload: RewardSettings,
+    session=Depends(studio_v2_admin)
+):
+
+    await require_reward_owner(session)
+
+    guild_id = session['guild_id']
+
+    role_id = payload.role_id
+
+    if payload.enabled:
+
+        if not role_id:
+
+            raise HTTPException(
+                400,
+                'Select a reward role first.'
+            )
+
+        role_id = await validate_reward_role(
+            guild_id,
+            role_id
+        )
+
+    elif role_id:
+
+        role_id = validate_discord_id(role_id)
+
+    settings = await db_call(
+        db.save_reward_settings,
+        guild_id,
+        payload.enabled,
+        role_id,
+        payload.duration_hours,
+        payload.notify_members
+    )
+
+    logger.info(
+        'Bingo reward settings updated guild=%s owner=%s',
+        guild_id,
+        session['user_id']
+    )
+
+    return {'settings': settings}
