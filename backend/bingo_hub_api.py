@@ -26,6 +26,7 @@ def hub(guild_id: str):
 class Bind(BaseModel):
     channel_id: str
     message_id: str
+    previous_message_id: str | None = None
 
 @router.post('/api/internal/bingo/hub/{guild_id}/bind', dependencies=internal)
 def bind(guild_id: str, payload: Bind):
@@ -36,8 +37,16 @@ def bind(guild_id: str, payload: Bind):
         if not row or str(row['config'].get('hub_channel_id')) != channel:
             raise HTTPException(409, 'Hub channel does not match configuration.')
         existing = row['config'].get('hub_message_id')
+        previous = (
+            validate_discord_id(payload.previous_message_id)
+            if payload.previous_message_id is not None
+            else None
+        )
+        if previous is not None and str(existing) != previous and str(existing) != message:
+            raise HTTPException(409, 'Hub registration has changed. Retry setup.')
         if existing and str(existing) != message:
-            raise HTTPException(409, 'A different hub is already registered.')
+            if previous != str(existing):
+                raise HTTPException(409, 'A different hub is already registered.')
         conn.execute("UPDATE bingo_settings SET config=config || jsonb_build_object('hub_message_id', %s::text) WHERE guild_id=%s", (message, guild))
     return {'bound': True}
 
